@@ -29,7 +29,7 @@ Tài liệu này tổng hợp các tình huống đặc thù ở mức hệ đi�
 
 ## 4. An toàn, xung đột bộ gõ hệ thống & tự phục hồi
 
-- **Ô mật khẩu (`Secure Input`)**: Kiểm tra `IsSecureEventInputEnabled()` trước mọi lần xử lý; tự reset buffer và trả phím nguyên vẹn.
+- **Ô mật khẩu (`AXSecureTextField`) & chẩn đoán `Secure Input`**: Kiểm tra `kAXSubroleAttribute == "AXSecureTextField"` trên phần tử đang focus để chỉ bypass tại đúng ô mật khẩu và phục hồi ngay khi `Tab`/`Enter` hoặc chuyển ô. Khi một ứng dụng (như Electron/Chromium) làm kẹt `IsSecureEventInputEnabled()` (`kCGSSessionSecureInputPID`), VietGo vẫn gõ bình thường ở các app khác, đồng thời hiển thị cảnh báo kèm tên app và hướng dẫn `Reload Window` hoặc nhấn `⌃⌘Q` trên icon Menu Bar (`V!`), Menu trạng thái và cửa sổ Settings.
 - **Xung đột Input Source**: Lắng nghe `kTISNotifySelectedKeyboardInputSourceChanged`, kiểm tra `TISCopyCurrentKeyboardInputSource()` để tự bypass nếu người dùng chuyển sang bộ gõ Nhật (`Japanese`, `Kotoeri`), Trung (`SCIM`, `TCIM`), Hàn (`Korean`) hoặc Apple Vietnamese (`Vietnamese`, `com.apple.inputmethod`).
 - **Phím tắt modifier nhả tuần tự**: `handleModifierOnlyShortcutFlags` theo dõi trạng thái nhấn và nhả tuần tự không kèm phím khác trong ngưỡng `0,025 s – 1,5 s`, hỗ trợ `⌘⇧`, `⌃⇧` và `Fn`.
 - **Tự phục hồi Event Tap**: Lắng nghe `didWakeNotification`, `screensDidWakeNotification`, `sessionDidBecomeActiveNotification`, `sessionDidResignActiveNotification`, sự kiện `tapDisabledByTimeout`/`tapDisabledByUserInput` và timer watchdog chu kỳ `5 giây` để tự khởi tạo lại tap khi hệ thống mở khóa hoặc cấp quyền.

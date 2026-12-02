@@ -221,6 +221,10 @@ HTML_PAGE = r"""<!doctype html>
         <input id="form-field-1" type="text" autocomplete="off" spellcheck="false" placeholder="Field 1 (gõ rồi Tab)..." />
         <input id="form-field-2" type="text" autocomplete="off" spellcheck="false" placeholder="Field 2 (sau Tab)..." />
       </div>
+      <div class="form-row" style="margin-top: 8px;">
+        <input id="password-input" type="password" autocomplete="off" spellcheck="false" placeholder="Password (bypass dấu)..." />
+        <input id="post-password-input" type="text" autocomplete="off" spellcheck="false" placeholder="Field sau Password (phục hồi tiếng Việt)..." />
+      </div>
     </div>
 
     <div class="card">
@@ -346,6 +350,8 @@ HTML_PAGE = r"""<!doctype html>
 
     const formField1 = document.getElementById("form-field-1");
     const formField2 = document.getElementById("form-field-2");
+    const passwordInput = document.getElementById("password-input");
+    const postPasswordInput = document.getElementById("post-password-input");
     const formBadge = document.getElementById("form-badge");
     function updateFormBadge() {
       formBadge.textContent = `f1:${formField1.value.length} | f2:${formField2.value.length}`;
@@ -440,6 +446,8 @@ HTML_PAGE = r"""<!doctype html>
       chatCount.textContent = "0 msgs";
       formField1.value = "";
       formField2.value = "";
+      passwordInput.value = "";
+      postPasswordInput.value = "";
       formBadge.textContent = "tab: ready";
       formattedEditor.innerHTML = "<b>[Bold]</b> <code>inline_code</code> ";
       formattedBadge.textContent = "tags: b + code";

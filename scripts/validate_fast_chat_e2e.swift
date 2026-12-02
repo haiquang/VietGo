@@ -66,7 +66,7 @@ final class IMEWorkerRunner {
 
     static func run() -> Never {
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        app.setActivationPolicy(.accessory)
 
         let settings = AppSettings.shared
         settings.isEnabled = true

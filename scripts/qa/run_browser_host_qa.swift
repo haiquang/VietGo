@@ -76,7 +76,7 @@ private func qwertySpec(for char: Character) -> KeySpec? {
     case "\n", "\r":
         return KeySpec(keyCode: 36, flags: [], hand: .thumbOrEdit, unicode: nil, postSettleMs: 0)
     case "\t":
-        return KeySpec(keyCode: 48, flags: [], hand: .left, unicode: nil, postSettleMs: 50)
+        return KeySpec(keyCode: 48, flags: [], hand: .left, unicode: nil, postSettleMs: 90)
     case " ":
         return KeySpec(keyCode: 49, flags: [], hand: .thumbOrEdit, unicode: 0x0020, postSettleMs: 0)
     default:
@@ -840,27 +840,32 @@ enum BrowserHostQAMain {
         app.mainMenu = mainMenu
 
         let coordinator = BrowserHostCoordinator()
+        coordinator.window.level = .floating
         coordinator.window.orderFrontRegardless()
         coordinator.window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        pump(for: 0.20)
 
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let readyDeadline = Date().addingTimeInterval(8.0)
-        var clickedToActivate = false
+        var lastClickAt = Date.distantPast
         while Date() < readyDeadline {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != selfPID {
+                coordinator.window.level = .floating
                 NSApp.activate()
                 NSRunningApplication.current.activate(options: .activateAllWindows)
                 coordinator.window.orderFrontRegardless()
                 coordinator.window.makeKeyAndOrderFront(nil)
-                if !clickedToActivate, let primaryH = NSScreen.screens.first?.frame.height {
-                    clickedToActivate = true
+                pump(for: 0.05)
+                if Date().timeIntervalSince(lastClickAt) >= 0.50,
+                   let primaryH = NSScreen.screens.first?.frame.height {
+                    lastClickAt = Date()
                     let wf = coordinator.window.frame
-                    let cgPt = CGPoint(x: wf.midX, y: primaryH - wf.midY)
+                    let cgPt = CGPoint(x: wf.midX, y: primaryH - (wf.maxY - 14))
                     if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: cgPt, mouseButton: .left),
                        let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: cgPt, mouseButton: .left) {
                         down.post(tap: .cghidEventTap)
-                        usleep(12_000)
+                        usleep(15_000)
                         up.post(tap: .cghidEventTap)
                     }
                 }
@@ -869,9 +874,12 @@ enum BrowserHostQAMain {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == selfPID &&
                 coordinator.window.isKeyWindow &&
                 coordinator.isLoaded() {
+                coordinator.window.level = .normal
+                pump(for: 0.05)
                 break
             }
         }
+        coordinator.window.level = .normal
 
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == selfPID && coordinator.isLoaded() else {
             fputs("ERROR: BrowserHostQA failed to acquire focus or load http://127.0.0.1:8765 (frontmost=\(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1), self=\(selfPID), key=\(coordinator.window.isKeyWindow), loaded=\(coordinator.isLoaded()))\n", stderr)
@@ -1103,6 +1111,16 @@ enum BrowserHostQAMain {
                 input: "khooong\u{08}\u{08}\u{08}\u{08}oo khoongg\u{E008}\u{E008}\u{E008}\u{E008}\u{E008}oo nghoo\u{08}\u{08}ee gho\u{08}ee kar\u{08}\u{08}ee ces\u{08}\u{08}oo qoo\u{08}\u{08}uoocs giis\u{08}\u{08}wx ",
                 expected: "khô khô nghê ghê kê cô quốc giữ ",
                 isChatSubmit: false
+            ),
+            BrowserQACase(
+                name: "R6_04_PasswordFieldBypass_ThenNormalInputRecovery",
+                selector: "#password-input",
+                speed: fast140,
+                input: "tieengs \ttieengs vieetj ",
+                expected: "tieengs  | tiếng việt ",
+                isChatSubmit: false,
+                customReadoutJS: "document.getElementById('password-input').value + ' | ' + document.getElementById('post-password-input').value",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'post-password-input'"
             )
             // APPEND NEW ROUND CASES (`R6_XX_...`) BELOW THIS LINE
         ]

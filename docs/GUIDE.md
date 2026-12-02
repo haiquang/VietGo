@@ -95,7 +95,7 @@ Cửa sổ cài đặt VietGo (`620 × 520` pt) gồm 4 tab chính:
 ### Tab `Thông minh`
 
 - **Tự động khôi phục từ tiếng Anh / code**: Khi bật, `VietGoEngine` đối chiếu âm vị học tiếng Việt và `NSSpellChecker` để hoàn trả từ tiếng Anh, từ khóa lập trình, từ rút gọn `-n't` và URL/đường dẫn thay vì ép dấu tiếng Việt.
-- **Chống lỗi lặp / nuốt chữ trên trình duyệt & Launcher**: Khi gõ vào ô có inline autocomplete hoặc thanh địa chỉ (Chrome, Safari, Arc, Dia, Brave, Edge, Firefox, Helium, Spotlight, Raycast, Alfred, Apple Mail, Excel), VietGo chèn ký tự đệm `U+0259` (`ə`) trước khi gửi `backspaceCount + 1` nhằm hủy vùng bôi xanh gợi ý mà không làm kẹt hay mất ký tự đầu, đồng thời tránh macOS Inline Predictive Text tự hoàn tất nhầm như trường hợp `dep` → `department`. Với các ô `<textarea>` đa dòng đã được Accessibility xác nhận (`AXTextArea`), cơ chế đệm này tự động được bỏ qua.
+- **Chống lỗi lặp / nuốt chữ trên trình duyệt & Launcher**: Khi gõ vào ô có inline autocomplete hoặc thanh địa chỉ (Chrome, Safari, Arc, Dia, Brave, Edge, Firefox, Helium, Spotlight, Raycast, Alfred, Apple Mail, Excel), VietGo chèn ký tự đệm `U+3164` (`ㅤ`, Hangul Filler) trước khi gửi `backspaceCount + 1` nhằm hủy vùng bôi xanh gợi ý mà không làm kẹt hay mất ký tự đầu, đồng thời tránh macOS Inline Predictive Text tự hoàn tất nhầm như trường hợp `dep` → `department`. Với các ô `<textarea>` đa dòng đã được Accessibility xác nhận (`AXTextArea`), cơ chế đệm này tự động được bỏ qua.
 
 ### Tab `Phím tắt`
 
@@ -142,8 +142,9 @@ Script `scripts/validate_fast_chat_e2e.swift` hỗ trợ hai chế độ:
   - Cách xử lý: Bấm **Done** → **System Settings → Privacy & Security** → bấm **Open Anyway**, hoặc chạy `xattr -cr /Applications/VietGo.app`, hoặc cài đặt qua `brew install --cask haiquang/vietgo/vietgo`.
 - **Đã build lại `dist/VietGo.app` nhưng gõ không ra dấu:**
   - Nguyên nhân thường gặp là bundle ad-hoc mới thay đổi chữ ký khiến macOS vô hiệu hóa quyền Accessibility cũ. Mở *System Settings → Privacy & Security → Accessibility*, xóa mục **VietGo** cũ và thêm lại bản mới (hoặc dùng chứng chỉ `VietGo Local CodeSign` ở Mục 2).
-- **Ô nhập liệu là trường mật khẩu:**
-  - Khi `IsSecureEventInputEnabled()` trả về `true`, VietGo tự động reset buffer và cho toàn bộ phím đi thẳng nhằm bảo đảm an toàn mật khẩu.
+- **Ô mật khẩu hoặc mất gõ tiếng Việt sau khi đóng form / prompt (kẹt `Secure Input`)**:
+  - VietGo nhận diện ô mật khẩu trực tiếp qua Accessibility (`kAXSubroleAttribute == "AXSecureTextField"`) nên tự nhường phím thô ngay tại ô mật khẩu và phục hồi gõ tiếng Việt ngay khi sang ô khác, không bị khóa lây sang app khác.
+  - Nếu một ứng dụng Electron/Chromium (ví dụ IDE hoặc AI prompt form) đóng form nhưng quên nhả `Secure Input` của hệ thống, VietGo hiển thị ký hiệu **`V!`** trên thanh Menu Bar, cảnh báo trong Menu và banner cam ở cửa sổ Settings nêu rõ tên ứng dụng đang giữ khóa: chạy **Reload Window** trong ứng dụng đó hoặc nhấn **`⌃⌘Q`** (khóa nhanh màn hình rồi mở lại) để macOS nhả `Secure Input`.
 - **Đang bật bộ gõ khác của macOS (Nhật, Trung, Hàn, Apple Vietnamese):**
   - `EventTapManager` lắng nghe `kTISNotifySelectedKeyboardInputSourceChanged` và kiểm tra `TISCopyCurrentKeyboardInputSource()`. Khi phát hiện Input Source thuộc nhóm IME khác, VietGo tự nhường quyền để tránh xung đột.
 - **Chuyển từ ứng dụng viết chữ sang ứng dụng thiết kế (Photoshop, Illustrator, Affinity, Figma):**

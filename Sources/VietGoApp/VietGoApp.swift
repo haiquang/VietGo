@@ -14,7 +14,7 @@ struct VietGoMain {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
 
@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.rebuildMenu()
         }
         tapManager.onAccessibilityChanged = { [weak self] in
+            self?.rebuildMenu()
+        }
+        tapManager.onSecureInputStateChanged = { [weak self] in
+            self?.updateStatusItemAppearance()
             self?.rebuildMenu()
         }
 
@@ -57,21 +61,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusItemAppearance() {
         guard let button = statusItem.button else { return }
+        let blockedBySecureInput = settings.isEnabled && tapManager.isFrontmostBlockedBySecureInput
         button.title = ""
-        button.image = makeStatusBarIcon(isVietnamese: settings.isEnabled)
+        button.image = makeStatusBarIcon(
+            isVietnamese: settings.isEnabled,
+            isBlockedBySecureInput: blockedBySecureInput
+        )
         button.imagePosition = .imageOnly
-        button.toolTip = settings.isEnabled
-            ? "VietGo — Tiếng Việt (\(settings.inputMethod.displayName))"
-            : "VietGo — Tiếng Anh"
+        if blockedBySecureInput {
+            let holder = tapManager.secureInputHolderName ?? "Ứng dụng khác"
+            button.toolTip = "VietGo — Secure Input đang khóa phím từ \(holder)"
+        } else {
+            button.toolTip = settings.isEnabled
+                ? "VietGo — Tiếng Việt (\(settings.inputMethod.displayName))"
+                : "VietGo — Tiếng Anh"
+        }
     }
 
-    private func makeStatusBarIcon(isVietnamese: Bool) -> NSImage {
-        let size = NSSize(width: 22, height: 16)
-        let image = NSImage(size: size, flipped: false) { rect in
+    private func makeStatusBarIcon(isVietnamese: Bool, isBlockedBySecureInput: Bool) -> NSImage {
+        let showAlertMark = isVietnamese && isBlockedBySecureInput
+        let size = NSSize(width: showAlertMark ? 28 : 22, height: 16)
+        let image = NSImage(size: size, flipped: false) { _ in
             guard let cgContext = NSGraphicsContext.current?.cgContext else { return false }
 
+            let badgeRect = NSRect(x: 0, y: 0, width: 22, height: 16)
             if isVietnamese {
-                let pillRect = rect.insetBy(dx: 1, dy: 1)
+                let pillRect = badgeRect.insetBy(dx: 1, dy: 1)
                 let path = NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4)
                 NSColor.black.setFill()
                 path.fill()
@@ -83,16 +98,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ]
                 let textSize = glyph.size(withAttributes: attrs)
                 let textOrigin = NSPoint(
-                    x: (rect.width - textSize.width) * 0.5,
-                    y: (rect.height - textSize.height) * 0.5
+                    x: (badgeRect.width - textSize.width) * 0.5,
+                    y: (badgeRect.height - textSize.height) * 0.5
                 )
 
                 cgContext.saveGState()
                 cgContext.setBlendMode(.destinationOut)
                 glyph.draw(at: textOrigin, withAttributes: attrs)
                 cgContext.restoreGState()
+
+                if showAlertMark {
+                    let bang = "!" as NSString
+                    let bangAttrs: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 11.5, weight: .heavy),
+                        .foregroundColor: NSColor.black
+                    ]
+                    let bangSize = bang.size(withAttributes: bangAttrs)
+                    let bangOrigin = NSPoint(
+                        x: badgeRect.maxX + 0.5,
+                        y: (size.height - bangSize.height) * 0.5
+                    )
+                    bang.draw(at: bangOrigin, withAttributes: bangAttrs)
+                }
             } else {
-                let pillRect = rect.insetBy(dx: 1.5, dy: 1.5)
+                let pillRect = badgeRect.insetBy(dx: 1.5, dy: 1.5)
                 let path = NSBezierPath(roundedRect: pillRect, xRadius: 3.5, yRadius: 3.5)
                 path.lineWidth = 1.35
                 NSColor.black.setStroke()
@@ -105,8 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ]
                 let textSize = glyph.size(withAttributes: attrs)
                 let textOrigin = NSPoint(
-                    x: (rect.width - textSize.width) * 0.5,
-                    y: (rect.height - textSize.height) * 0.5
+                    x: (badgeRect.width - textSize.width) * 0.5,
+                    y: (badgeRect.height - textSize.height) * 0.5
                 )
                 glyph.draw(at: textOrigin, withAttributes: attrs)
             }
@@ -117,8 +146,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return image
     }
 
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        tapManager.refreshSecureInputStatus()
+        updateStatusItemAppearance()
+        populateMenu(menu)
+    }
+
     private func rebuildMenu() {
-        let menu = NSMenu()
+        let menu = statusItem.menu ?? NSMenu()
+        menu.delegate = self
+        populateMenu(menu)
+        if statusItem.menu !== menu {
+            statusItem.menu = menu
+        }
+    }
+
+    private func populateMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        if tapManager.isSecureInputActive {
+            let holder = tapManager.secureInputHolderName ?? "Ứng dụng khác"
+            let title = tapManager.isFrontmostBlockedBySecureInput
+                ? "Secure Input đang khóa phím (\(holder))"
+                : "Secure Input đang bật (\(holder))"
+            let warnItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            warnItem.image = NSImage(
+                systemSymbolName: "lock.trianglebadge.exclamationmark.fill",
+                accessibilityDescription: "Secure Input"
+            )
+            warnItem.isEnabled = false
+            menu.addItem(warnItem)
+
+            let hintTitle = tapManager.isFrontmostBlockedBySecureInput
+                ? "Mở lại cửa sổ app này (Reload Window) hoặc nhấn Ctrl+Cmd+Q"
+                : "Các app khác vẫn gõ tiếng Việt bình thường"
+            let hintItem = NSMenuItem(title: hintTitle, action: nil, keyEquivalent: "")
+            hintItem.isEnabled = false
+            menu.addItem(hintItem)
+
+            menu.addItem(.separator())
+        }
 
         let toggleTitle = settings.isEnabled
             ? "Chế độ Tiếng Việt (V) — Đang bật"
@@ -203,8 +270,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         quitItem.target = self
         menu.addItem(quitItem)
-
-        statusItem.menu = menu
     }
 
     @objc private func toggleEnabled() {

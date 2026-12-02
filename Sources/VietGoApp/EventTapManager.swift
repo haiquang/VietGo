@@ -13,8 +13,13 @@ public final class EventTapManager: ObservableObject {
 
     @Published public private(set) var isAccessibilityGranted: Bool = false
     @Published public private(set) var isTapRunning: Bool = false
+    @Published public private(set) var isSecureInputActive: Bool = false
+    @Published public private(set) var isFrontmostBlockedBySecureInput: Bool = false
+    @Published public private(set) var secureInputHolderName: String?
+    @Published public private(set) var secureInputHolderPID: pid_t?
     public var isRecordingShortcut: Bool = false
     public var onAccessibilityChanged: (() -> Void)?
+    public var onSecureInputStateChanged: (() -> Void)?
 
     private var engine = VietInputEngine()
     private var eventTap: CFMachPort?
@@ -32,6 +37,7 @@ public final class EventTapManager: ObservableObject {
     private var cachedFocusedBundleID: String = ""
     private var cachedIsExplicitWebTextArea: Bool = false
     private var cachedIsCanvasNonTextInDesignApp: Bool = false
+    private var cachedIsSecureTextField: Bool = false
     private var isIncompatibleInputSource: Bool = false
     private var currentInputSourceID: String = ""
     private var observers: [NSObjectProtocol] = []
@@ -187,8 +193,10 @@ public final class EventTapManager: ObservableObject {
                 if didSwitchApp {
                     strongSelf.cachedIsExplicitWebTextArea = false
                     strongSelf.cachedIsCanvasNonTextInDesignApp = false
+                    strongSelf.cachedIsSecureTextField = false
                     strongSelf.engine.reset(clearHistory: true)
                 }
+                strongSelf.refreshSecureInputStatus()
                 strongSelf.refreshFocusedBundleAsync()
             }
         })
@@ -330,11 +338,85 @@ public final class EventTapManager: ObservableObject {
             }
         }
         secondaryFocusRefreshWorkItem = followUp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: followUp)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: followUp)
+    }
+
+    /// Reads macOS session Secure Event Input state (`IsSecureEventInputEnabled` + holder PID)
+    /// without blocking typing globally across unaffected apps.
+    public func refreshSecureInputStatus() {
+        let rawSecure = IsSecureEventInputEnabled()
+        var active = rawSecure
+        var holderPID: pid_t?
+        var holderName: String?
+
+        if rawSecure, let dict = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            if let screenLocked = dict["CGSSessionScreenIsLocked"] as? Bool, screenLocked {
+                active = false
+            } else if let rawPID = (dict["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, rawPID > 0 {
+                let app = NSRunningApplication(processIdentifier: rawPID)
+                if app?.bundleIdentifier == "com.apple.loginwindow" {
+                    active = false
+                } else {
+                    holderPID = rawPID
+                    holderName = app?.localizedName ?? app?.bundleIdentifier ?? "PID \(rawPID)"
+                }
+            }
+        }
+
+        let blockedFrontmost: Bool
+        if active && !cachedIsSecureTextField {
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+            blockedFrontmost = (holderPID == nil || holderPID == frontPID)
+        } else {
+            blockedFrontmost = false
+        }
+
+        let changed = (isSecureInputActive != active) ||
+            (isFrontmostBlockedBySecureInput != blockedFrontmost) ||
+            (secureInputHolderName != holderName) ||
+            (secureInputHolderPID != holderPID)
+
+        isSecureInputActive = active
+        isFrontmostBlockedBySecureInput = blockedFrontmost
+        secureInputHolderName = holderName
+        secureInputHolderPID = holderPID
+
+        if changed {
+            onSecureInputStateChanged?()
+        }
+    }
+
+    /// Synchronously checks whether the focused AX element is still an `AXSecureTextField`.
+    /// Runs ONLY when `cachedIsSecureTextField == true` and a keyDown still reaches `handleCGEvent`
+    /// (e.g., right after `Tab` exited a password field while WindowServer hid `Tab` under `SecureInput`).
+    private func recheckIsStillSecureTextField() -> Bool {
+        guard isAccessibilityGranted, AXIsProcessTrusted() else { return false }
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.02)
+        var focusedUIRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            sys,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedUIRef
+        ) == .success, let focusedUIRef else {
+            return false
+        }
+        // swiftlint:disable:next force_cast
+        let uiElement = focusedUIRef as! AXUIElement
+        AXUIElementSetMessagingTimeout(uiElement, 0.02)
+        var subroleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(uiElement, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+           let subrole = subroleRef as? String {
+            return subrole == "AXSecureTextField"
+        }
+        return false
     }
 
     private func refreshFocusedBundleAsync() {
-        guard isAccessibilityGranted, AXIsProcessTrusted() else { return }
+        guard isAccessibilityGranted, AXIsProcessTrusted() else {
+            refreshSecureInputStatus()
+            return
+        }
         focusGeneration &+= 1
         let generation = focusGeneration
         let element = systemWideElement
@@ -359,19 +441,29 @@ public final class EventTapManager: ObservableObject {
 
             var isExplicitWebTextArea = false
             var isCanvasNonText = false
-            if let bundle = resolvedBundle, browsers.contains(bundle) || designApps.contains(bundle) {
-                var focusedUIRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &focusedUIRef) == .success,
-                   let focusedUIRef {
-                    // swiftlint:disable:next force_cast
-                    let uiElement = focusedUIRef as! AXUIElement
-                    AXUIElementSetMessagingTimeout(uiElement, 0.035)
-                    var roleRef: CFTypeRef?
-                    var role = ""
-                    if AXUIElementCopyAttributeValue(uiElement, kAXRoleAttribute as CFString, &roleRef) == .success,
-                       let r = roleRef as? String {
-                        role = r
+            var isSecureTextField = false
+            var focusedUIRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &focusedUIRef) == .success,
+               let focusedUIRef {
+                // swiftlint:disable:next force_cast
+                let uiElement = focusedUIRef as! AXUIElement
+                AXUIElementSetMessagingTimeout(uiElement, 0.035)
+                var roleRef: CFTypeRef?
+                var role = ""
+                if AXUIElementCopyAttributeValue(uiElement, kAXRoleAttribute as CFString, &roleRef) == .success,
+                   let r = roleRef as? String {
+                    role = r
+                }
+
+                if role == "AXTextField" || role.isEmpty {
+                    var subroleRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(uiElement, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+                       let s = subroleRef as? String {
+                        isSecureTextField = (s == "AXSecureTextField")
                     }
+                }
+
+                if let bundle = resolvedBundle {
                     if browsers.contains(bundle) {
                         // Chrome/browsers often expose degraded AX roles ("", "AXWindow", "AXUnknown", "AXGroup")
                         // for address bars, search inputs, and web fields. Only skip the empty-char prefix when AX
@@ -390,8 +482,13 @@ public final class EventTapManager: ObservableObject {
                 if let resolvedBundle, !resolvedBundle.isEmpty {
                     self.cachedFocusedBundleID = resolvedBundle
                 }
+                if !self.cachedIsSecureTextField && isSecureTextField {
+                    self.engine.reset(clearHistory: true)
+                }
                 self.cachedIsExplicitWebTextArea = isExplicitWebTextArea
                 self.cachedIsCanvasNonTextInDesignApp = isCanvasNonText
+                self.cachedIsSecureTextField = isSecureTextField
+                self.refreshSecureInputStatus()
             }
         }
     }
@@ -401,6 +498,7 @@ public final class EventTapManager: ObservableObject {
         if !isAccessibilityGranted {
             startPollingForAccessibility()
         }
+        refreshSecureInputStatus()
         startWatchdogTimer()
     }
 
@@ -441,6 +539,7 @@ public final class EventTapManager: ObservableObject {
                 if strongSelf.pendingModifierOnlyMatch {
                     strongSelf.keyPressedDuringModifierHold = true
                 }
+                strongSelf.cachedIsSecureTextField = false
                 strongSelf.engine.reset(clearHistory: true)
                 strongSelf.scheduleFocusRefreshPair()
             }
@@ -557,11 +656,12 @@ public final class EventTapManager: ObservableObject {
 
     private func startWatchdogTimer() {
         guard watchdogTimer == nil else { return }
-        let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 4.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 let liveGranted = AXIsProcessTrusted()
                 self.setAccessibilityGranted(liveGranted)
+                self.refreshSecureInputStatus()
                 if !liveGranted {
                     if self.isTapRunning {
                         self.teardownTapOnly()
@@ -578,7 +678,7 @@ public final class EventTapManager: ObservableObject {
                 }
             }
         }
-        timer.tolerance = 1.0
+        timer.tolerance = 0.8
         RunLoop.main.add(timer, forMode: .common)
         watchdogTimer = timer
     }
@@ -729,11 +829,28 @@ public final class EventTapManager: ObservableObject {
             scheduleDelayedFocusRefresh(after: 0.08)
         }
 
-        // Bypass if disabled, incompatible Input Source, Secure Input, or design-app non-text canvas
+        // Tab / Return / Enter / Escape can move focus out of a password field or modal;
+        // clear per-field bypass before checking cachedIsSecureTextField so the next field recovers immediately.
+        if keyCode == 48 || keyCode == 36 || keyCode == 76 || keyCode == 53 {
+            cachedIsSecureTextField = false
+            engine.reset(clearHistory: true)
+            scheduleFocusRefreshPair()
+            return Unmanaged.passUnretained(event)
+        }
+
+        if cachedIsSecureTextField {
+            if recheckIsStillSecureTextField() {
+                engine.reset(clearHistory: true)
+                return Unmanaged.passUnretained(event)
+            }
+            cachedIsSecureTextField = false
+            scheduleFocusRefreshPair()
+        }
+
+        // Bypass if disabled, incompatible Input Source, or design-app non-text canvas
         if !settings.isEnabled ||
             isIncompatibleInputSource ||
-            cachedIsCanvasNonTextInDesignApp ||
-            IsSecureEventInputEnabled() {
+            cachedIsCanvasNonTextInDesignApp {
             engine.reset(clearHistory: true)
             return Unmanaged.passUnretained(event)
         }
@@ -759,7 +876,7 @@ public final class EventTapManager: ObservableObject {
             if lastReplacementAt > 0 {
                 let expectsInlineAutocomplete = alwaysAutocompleteBundleIDs.contains(targetBundle) ||
                     (browserBundleIDs.contains(targetBundle) && !cachedIsExplicitWebTextArea)
-                let minGap: CFAbsoluteTime = (!isRepeat && expectsInlineAutocomplete) ? 0.038 : 0.026
+                let minGap: CFAbsoluteTime = expectsInlineAutocomplete ? 0.038 : 0.026
                 let elapsed = CFAbsoluteTimeGetCurrent() - lastReplacementAt
                 if elapsed >= 0 && elapsed < minGap {
                     usleep(UInt32((minGap - elapsed) * 1_000_000))
@@ -799,9 +916,6 @@ public final class EventTapManager: ObservableObject {
         // Reset on navigation or control keys
         if navigationKeyCodes.contains(keyCode) {
             engine.reset(clearHistory: true)
-            if keyCode == 48 {
-                scheduleDelayedFocusRefresh(after: 0.06)
-            }
             return Unmanaged.passUnretained(event)
         }
 

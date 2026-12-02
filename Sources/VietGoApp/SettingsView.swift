@@ -57,6 +57,10 @@ struct SettingsView: View {
                 accessibilityBanner
                     .padding(.horizontal, 18)
                     .padding(.bottom, 12)
+            } else if tapManager.isSecureInputActive {
+                secureInputBanner
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 12)
             }
 
             tabBar
@@ -84,6 +88,9 @@ struct SettingsView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(width: 620, height: 520)
+        .onAppear {
+            tapManager.refreshSecureInputStatus()
+        }
     }
 
     private var statusHeader: some View {
@@ -126,21 +133,34 @@ struct SettingsView: View {
 
             Spacer(minLength: 8)
 
+            let showSecurePill = tapManager.isAccessibilityGranted && tapManager.isSecureInputActive
+            let pillColor: Color = (!tapManager.isAccessibilityGranted || showSecurePill) ? .orange : .green
+            let pillSymbol = !tapManager.isAccessibilityGranted
+                ? "exclamationmark.triangle.fill"
+                : (showSecurePill ? "lock.fill" : "checkmark.seal.fill")
+            let pillText = !tapManager.isAccessibilityGranted
+                ? "Cần cấp quyền"
+                : (showSecurePill ? "Secure Input" : "Đã cấp quyền")
+
             Button {
-                selectedTab = .shortcuts
+                if showSecurePill {
+                    tapManager.refreshSecureInputStatus()
+                } else {
+                    selectedTab = .shortcuts
+                }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: tapManager.isAccessibilityGranted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    Image(systemName: pillSymbol)
                         .font(.system(size: 11))
-                    Text(tapManager.isAccessibilityGranted ? "Đã cấp quyền" : "Cần cấp quyền")
+                    Text(pillText)
                         .font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .foregroundStyle(tapManager.isAccessibilityGranted ? Color.green : Color.orange)
+                .foregroundStyle(pillColor)
                 .background(
                     Capsule(style: .continuous)
-                        .fill((tapManager.isAccessibilityGranted ? Color.green : Color.orange).opacity(0.13))
+                        .fill(pillColor.opacity(0.13))
                 )
                 .contentShape(Capsule(style: .continuous))
             }
@@ -192,6 +212,42 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
             }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.1))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private var secureInputBanner: some View {
+        let holder = tapManager.secureInputHolderName ?? "Ứng dụng đang mở"
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "lock.trianglebadge.exclamationmark.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.orange)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(holder) đang giữ khóa bàn phím hệ thống (Secure Input)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("macOS tạm chặn bộ gõ trong riêng cửa sổ app này (các app khác vẫn gõ bình thường). Hãy chạy Reload Window trong \(holder) hoặc nhấn ⌃⌘Q để nhả khóa.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Kiểm tra lại") {
+                tapManager.refreshSecureInputStatus()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .padding(11)
         .background(
