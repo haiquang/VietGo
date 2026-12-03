@@ -262,6 +262,10 @@ HTML_PAGE = r"""<!doctype html>
 
   <script>
     const suggestions = [
+      "amazon.com",
+      "openai.com",
+      "example.com",
+      "console.cloud.google.com",
       "không có gì thay đổi",
       "đà nẵng việt nam",
       "đánh giá sản phẩm",
@@ -273,13 +277,29 @@ HTML_PAGE = r"""<!doctype html>
 
     const omnibox = document.getElementById("omnibox-input");
     const omniboxBadge = document.getElementById("omnibox-badge");
+    window.qaOmniboxSubmissions = [];
+    window.addEventListener("keydown", (e) => {
+      if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        omnibox.focus();
+        omnibox.select();
+      }
+    });
+    omnibox.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        window.qaOmniboxSubmissions.push(omnibox.value);
+        omnibox.value = "";
+        omniboxBadge.textContent = "submitted: " + window.qaOmniboxSubmissions.length;
+      }
+    });
     omnibox.addEventListener("input", (e) => {
       const val = omnibox.value;
       if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
         omniboxBadge.textContent = "suggestion: deleted";
         return;
       }
-      if (val.includes("\u202F") || val.includes("\u3164") || val.endsWith(" ") || val.length < 2) {
+      if (val.includes("\u202F") || val.includes("\u3164") || val.endsWith(" ") || val.length < 1) {
         omniboxBadge.textContent = "suggestion: none";
         return;
       }
@@ -428,6 +448,7 @@ HTML_PAGE = r"""<!doctype html>
 
     window.qaResetAll = () => {
       omnibox.value = "";
+      window.qaOmniboxSubmissions = [];
       omniboxBadge.textContent = "suggestion: none";
       textarea.value = "";
       textareaCount.textContent = "0 chars";

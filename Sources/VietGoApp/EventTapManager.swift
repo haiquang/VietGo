@@ -55,10 +55,24 @@ public final class EventTapManager: ObservableObject {
     private var isSessionOnConsole: Bool = true
     private var mouseMonitor: Any?
     private var secondaryFocusRefreshWorkItem: DispatchWorkItem?
+    private var tertiaryFocusRefreshWorkItem: DispatchWorkItem?
     private var lastNonBackspaceKeyAt: CFAbsoluteTime = 0
     private var lastReplacementAt: CFAbsoluteTime = 0
     private static let strippedModifierFlags: CGEventFlags = [
         .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskAlphaShift, .maskSecondaryFn
+    ]
+    private static let inFieldCommandKeyCodes: Set<Int64> = [
+        0,   // A (Select All)
+        6,   // Z (Undo / Redo)
+        7,   // X (Cut)
+        8,   // C (Copy)
+        9,   // V (Paste)
+        11,  // B (Bold)
+        32,  // U (Underline)
+        34,  // I (Italic)
+        51,  // Backspace
+        117, // Forward Delete
+        123, 124, 125, 126 // Arrow keys
     ]
     public var debugOverrideTargetBundleID: String?
 
@@ -187,6 +201,8 @@ public final class EventTapManager: ObservableObject {
                 strongSelf.pendingFocusRefreshWorkItem = nil
                 strongSelf.secondaryFocusRefreshWorkItem?.cancel()
                 strongSelf.secondaryFocusRefreshWorkItem = nil
+                strongSelf.tertiaryFocusRefreshWorkItem?.cancel()
+                strongSelf.tertiaryFocusRefreshWorkItem = nil
                 strongSelf.focusGeneration &+= 1
                 strongSelf.frontmostBundleID = bundleID
                 strongSelf.cachedFocusedBundleID = bundleID
@@ -330,15 +346,27 @@ public final class EventTapManager: ObservableObject {
     private func scheduleFocusRefreshPair() {
         scheduleDelayedFocusRefresh(after: 0.05)
         secondaryFocusRefreshWorkItem?.cancel()
-        let followUp = DispatchWorkItem { [weak self] in
+        tertiaryFocusRefreshWorkItem?.cancel()
+
+        let second = DispatchWorkItem { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.secondaryFocusRefreshWorkItem = nil
                 self.refreshFocusedBundleAsync()
             }
         }
-        secondaryFocusRefreshWorkItem = followUp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: followUp)
+        secondaryFocusRefreshWorkItem = second
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: second)
+
+        let third = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.tertiaryFocusRefreshWorkItem = nil
+                self.refreshFocusedBundleAsync()
+            }
+        }
+        tertiaryFocusRefreshWorkItem = third
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: third)
     }
 
     /// Reads macOS session Secure Event Input state (`IsSecureEventInputEnabled` + holder PID)
@@ -507,6 +535,8 @@ public final class EventTapManager: ObservableObject {
         pendingFocusRefreshWorkItem = nil
         secondaryFocusRefreshWorkItem?.cancel()
         secondaryFocusRefreshWorkItem = nil
+        tertiaryFocusRefreshWorkItem?.cancel()
+        tertiaryFocusRefreshWorkItem = nil
         pollTimer?.invalidate()
         pollTimer = nil
         watchdogTimer?.invalidate()
@@ -539,6 +569,7 @@ public final class EventTapManager: ObservableObject {
                 if strongSelf.pendingModifierOnlyMatch {
                     strongSelf.keyPressedDuringModifierHold = true
                 }
+                strongSelf.cachedIsExplicitWebTextArea = false
                 strongSelf.cachedIsSecureTextField = false
                 strongSelf.engine.reset(clearHistory: true)
                 strongSelf.scheduleFocusRefreshPair()
@@ -823,15 +854,26 @@ public final class EventTapManager: ObservableObject {
             return nil
         }
 
-        // Trigger async focused-app refresh on Spotlight/Raycast shortcuts (Cmd/Opt+Space) or browser address-bar shortcuts (Cmd+L/T/K/F)
-        if (keyCode == 49 && (currentModifiers.contains(.maskCommand) || currentModifiers.contains(.maskAlternate))) ||
-            (currentModifiers.contains(.maskCommand) && (keyCode == 37 || keyCode == 17 || keyCode == 40 || keyCode == 3)) {
-            scheduleDelayedFocusRefresh(after: 0.08)
+        // Immediately unlatch cachedIsExplicitWebTextArea on shortcuts that can move focus out of a
+        // web <textarea> into Chrome's Omnibox, a new tab/window, find bar, or system launcher
+        // (e.g. Cmd+T, Cmd+L, Cmd+N, Cmd+W, Cmd+K, Cmd+F, Cmd+1..9, Cmd+[/], Cmd/Opt+Space, Ctrl+Tab).
+        let isCommandNavigationShortcut = currentModifiers.contains(.maskCommand) &&
+            !Self.inFieldCommandKeyCodes.contains(keyCode)
+        let isAltSpaceLauncher = (keyCode == 49 && currentModifiers.contains(.maskAlternate))
+        let isControlTabSwitch = (keyCode == 48 && currentModifiers.contains(.maskControl))
+        if isCommandNavigationShortcut || isAltSpaceLauncher || isControlTabSwitch {
+            cachedIsExplicitWebTextArea = false
+            cachedIsCanvasNonTextInDesignApp = false
+            cachedIsSecureTextField = false
+            scheduleFocusRefreshPair()
         }
 
         // Tab / Return / Enter / Escape can move focus out of a password field or modal;
-        // clear per-field bypass before checking cachedIsSecureTextField so the next field recovers immediately.
+        // Tab and Escape can also exit a web <textarea> (Return stays inside multiline <textarea>).
         if keyCode == 48 || keyCode == 36 || keyCode == 76 || keyCode == 53 {
+            if keyCode == 48 || keyCode == 53 {
+                cachedIsExplicitWebTextArea = false
+            }
             cachedIsSecureTextField = false
             engine.reset(clearHistory: true)
             scheduleFocusRefreshPair()
@@ -1144,26 +1186,21 @@ public final class EventTapManager: ObservableObject {
         let applyTerminalPacing = isTerminalOrPTYApp(targetBundle)
         let sendCharByChar = isSafari && !applyAutocompleteFix
 
-        let backspaceStepDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice) ? 2000 : 250
+        let backspaceStepDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice)
+            ? 2000
+            : (applyAutocompleteFix ? 900 : 250)
         let afterBackspaceWait: UInt32 = isMicrosoftOffice
             ? 5000
-            : (applyTerminalPacing ? 4000 : (applyAutocompleteFix ? 800 : 500))
+            : (applyTerminalPacing ? 4000 : (applyAutocompleteFix ? 1600 : 500))
         let chunkStepDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice) ? 2000 : 400
-        let settleDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice) ? 3000 : 150
+        let settleDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice) ? 3000 : 200
 
         if applyAutocompleteFix {
-            // Use U+3164 (Hangul Compatibility Filler, General Category OtherLetter) rather than U+0259
-            // (which renders an 8.98 px visible 'ə' glyph during WebKit/Chromium paints), whitespace U+202F
-            // (which triggers macOS Inline Predictive Text acceptance such as `dep` -> `department`), or
-            // zero-width Format chars U+2060 (which WebKit can swallow without inserting a deletable code unit).
-            // U+3164 has 0.00 px visual width and zero ink across system fonts, dismisses browser omnibox
-            // autocomplete cleanly, and is deleted by a single Backspace.
+            // Keep U+3164 (0.00 px invisible Hangul Filler) so zero glyph flash occurs, while giving
+            // Chromium's BridgedContentView (`insertText:` -> `deleteBackward:`) + OmniboxViewViews
+            // >= 0.9-1.6 ms per phase (~3.5 ms total, still < half a 120Hz frame) so no Backspace drops.
             postUnicodeChunk([0x3164], source: source, proxy: proxy)
-            if applyTerminalPacing || isMicrosoftOffice {
-                usleep(1000)
-            } else {
-                usleep(300)
-            }
+            usleep(1000)
             postBackspaces(count: backspaceCount + 1, source: source, delayMicros: backspaceStepDelay, proxy: proxy)
             usleep(afterBackspaceWait)
         } else if backspaceCount > 0 {

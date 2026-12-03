@@ -71,6 +71,8 @@ private func qwertySpec(for char: Character) -> KeySpec? {
         return KeySpec(keyCode: 0, flags: [], hand: .left, unicode: 0x0061, postSettleMs: 10, isAutorepeat: true)
     case "\u{E00A}": // Autorepeat 'i'
         return KeySpec(keyCode: 34, flags: [], hand: .right, unicode: 0x0069, postSettleMs: 10, isAutorepeat: true)
+    case "\u{E00B}": // Cmd + L (Focus Omnibox / Address Bar)
+        return KeySpec(keyCode: 37, flags: .maskCommand, hand: .thumbOrEdit, unicode: nil, postSettleMs: 60)
     case "\u{08}":
         return KeySpec(keyCode: 51, flags: [], hand: .thumbOrEdit, unicode: nil, postSettleMs: 0)
     case "\n", "\r":
@@ -1121,6 +1123,16 @@ enum BrowserHostQAMain {
                 isChatSubmit: false,
                 customReadoutJS: "document.getElementById('password-input').value + ' | ' + document.getElementById('post-password-input').value",
                 domAssertionJS: "document.activeElement && document.activeElement.id === 'post-password-input'"
+            ),
+            BrowserQACase(
+                name: "R6_05_TextareaCmdL_SingleCharOmniboxAutocomplete_AaOoEeConf",
+                selector: "#markdown-textarea",
+                speed: fast140,
+                input: "chafo \u{E00B}aa\noon\nee\nconf",
+                expected: "chào  | â / ôn / ê / còn",
+                isChatSubmit: false,
+                customReadoutJS: "document.getElementById('markdown-textarea').value + ' | ' + (window.qaOmniboxSubmissions || []).concat([document.getElementById('omnibox-input').value]).join(' / ')",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'omnibox-input'"
             )
             // APPEND NEW ROUND CASES (`R6_XX_...`) BELOW THIS LINE
         ]
@@ -1173,6 +1185,7 @@ enum BrowserHostQAMain {
                 let intentionalDelete = item.input.contains("\u{08}") ||
                     item.input.contains("\u{E004}") ||
                     item.input.contains("\u{E003}") ||
+                    item.input.contains("\u{E00B}") ||
                     item.isChatSubmit
                 _ = coordinator.evalJS(buildStartTelemetryJS(
                     selector: item.selector,
