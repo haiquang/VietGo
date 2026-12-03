@@ -2,6 +2,13 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.5] - 2026-12-03
+
+### Tính năng mới & Sửa lỗi
+- **Đã sửa lỗi mất gõ tiếng Việt sau khi đóng biểu mẫu nhập liệu hoặc rời ô mật khẩu:** Khi một công cụ AI hay ứng dụng mở rồi đóng hộp thoại nhập liệu, hoặc khi bạn nhấn `Tab` / `Enter` chuyển từ ô mật khẩu sang ô văn bản thường, giờ đây bạn vẫn gõ tiếng Việt bình thường trên các ứng dụng khác và các ô kế tiếp thay vì bị khóa lây toàn hệ thống.
+- **Đã thêm cảnh báo trực quan khi có ứng dụng giữ khóa bàn phím của macOS:** Khi một ứng dụng quên nhả chế độ bảo vệ bàn phím sau khi đóng biểu mẫu khiến macOS tạm chặn bộ gõ trong riêng cửa sổ đó, biểu tượng **VietGo** trên thanh menu sẽ hiện **`V!`**, đồng thời menu nhanh và cửa sổ **Cài đặt** nêu rõ tên ứng dụng đang giữ khóa kèm cách mở lại nhanh (tải lại cửa sổ ứng dụng hoặc nhấn `⌃⌘Q`).
+- **Đã cải thiện độ ổn định khi nhấn giữ Backspace trên trình duyệt:** Giữ nguyên nhịp xóa đều từng ký tự ngay sau khi vừa bỏ dấu hoặc tự động khôi phục từ tiếng Anh mà không làm sót chữ.
+
 ## [1.0.4] - 2026-11-28
 
 ### Cải tiến & Sửa lỗi
