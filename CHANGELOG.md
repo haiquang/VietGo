@@ -2,6 +2,12 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.6] - 2026-12-03
+
+### Cải tiến & Sửa lỗi
+- **Đã sửa lỗi nhân đôi chữ đầu khi gõ dấu mũ và dấu thanh trên thanh địa chỉ Chrome:** Khi bạn đang gõ trong khung chat hay ô nhập nhiều dòng trên web (như ChatGPT, Google Search...) rồi mở tab mới (`⌘T`), nhảy lên thanh địa chỉ (`⌘L`), mở cửa sổ mới (`⌘N`) hoặc bấm chuột chuyển vùng nhập, giờ đây các từ có `â`, `ô`, `ê` và dấu thanh (như `â`, `ôn`, `ê`, `còn`) đều bỏ dấu gọn ngay lập tức, không còn bị lặp chữ kiểu `aâ`, `oôn`, `eê`, `coòn`.
+- **Đã cải thiện độ ổn định khi bỏ dấu kèm gợi ý tự động trên trình duyệt:** Tối ưu nhịp xóa và chèn chữ cho thanh địa chỉ trình duyệt để không bị hụt chữ khi gợi ý tự động vừa bật lên ngay từ ký tự đầu tiên, đồng thời vẫn giữ nguyên trải nghiệm gõ mượt không nháy chữ.
+
 ## [1.0.5] - 2026-12-03
 
 ### Tính năng mới & Sửa lỗi
