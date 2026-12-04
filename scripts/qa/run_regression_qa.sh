@@ -59,7 +59,7 @@ swiftc -O -parse-as-library \
     Sources/VietGoApp/AppSettings.swift \
     Sources/VietGoApp/EventTapManager.swift \
     scripts/validate_fast_chat_e2e.swift \
-    -framework AppKit -framework ApplicationServices -framework Carbon -framework Combine -framework ServiceManagement -framework WebKit \
+    -framework AppKit -framework ApplicationServices -framework Carbon -framework Combine -framework IOKit -framework ServiceManagement -framework WebKit \
     -o "$QA_BUILD_DIR/validate_fast_chat_e2e"
 
 cat > "$QA_APP_CONTENTS/Info.plist" << 'EOF'

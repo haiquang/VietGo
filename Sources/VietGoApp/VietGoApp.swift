@@ -165,11 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         if tapManager.isSecureInputActive {
-            let holder = tapManager.secureInputHolderName ?? "Ứng dụng khác"
-            let title = tapManager.isFrontmostBlockedBySecureInput
-                ? "Secure Input đang khóa phím (\(holder))"
-                : "Secure Input đang bật (\(holder))"
-            let warnItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let warnItem = NSMenuItem(title: tapManager.secureInputMenuTitle, action: nil, keyEquivalent: "")
             warnItem.image = NSImage(
                 systemSymbolName: "lock.trianglebadge.exclamationmark.fill",
                 accessibilityDescription: "Secure Input"
@@ -177,10 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             warnItem.isEnabled = false
             menu.addItem(warnItem)
 
-            let hintTitle = tapManager.isFrontmostBlockedBySecureInput
-                ? "Mở lại cửa sổ app này (Reload Window) hoặc nhấn Ctrl+Cmd+Q"
-                : "Các app khác vẫn gõ tiếng Việt bình thường"
-            let hintItem = NSMenuItem(title: hintTitle, action: nil, keyEquivalent: "")
+            let hintItem = NSMenuItem(title: tapManager.secureInputMenuHint, action: nil, keyEquivalent: "")
             hintItem.isEnabled = false
             menu.addItem(hintItem)
 

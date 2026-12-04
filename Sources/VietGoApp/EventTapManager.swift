@@ -3,6 +3,7 @@ import AppKit
 import Carbon
 import Combine
 import Foundation
+import IOKit
 import VietGoEngine
 
 private let kVietGoEventMarker: Int64 = 0x5647_4F31
@@ -17,6 +18,7 @@ public final class EventTapManager: ObservableObject {
     @Published public private(set) var isFrontmostBlockedBySecureInput: Bool = false
     @Published public private(set) var secureInputHolderName: String?
     @Published public private(set) var secureInputHolderPID: pid_t?
+    @Published public private(set) var secureInputHolderBundleID: String?
     public var isRecordingShortcut: Bool = false
     public var onAccessibilityChanged: (() -> Void)?
     public var onSecureInputStateChanged: (() -> Void)?
@@ -56,8 +58,27 @@ public final class EventTapManager: ObservableObject {
     private var mouseMonitor: Any?
     private var secondaryFocusRefreshWorkItem: DispatchWorkItem?
     private var tertiaryFocusRefreshWorkItem: DispatchWorkItem?
+    private var secureInputDetectedAt: CFAbsoluteTime?
+    private var secureInputMonitorTimer: Timer?
     private var lastNonBackspaceKeyAt: CFAbsoluteTime = 0
     private var lastReplacementAt: CFAbsoluteTime = 0
+    private static let systemAuthSecureInputBundleIDs: Set<String> = [
+        "com.apple.loginwindow",
+        "com.apple.SecurityAgent",
+        "com.apple.LocalAuthentication.UIAgent",
+        "com.apple.accessibility.universalAccessAuthWarn",
+        "com.apple.systempreferences",
+        "com.apple.Passwords",
+        "com.apple.Passwords.MenuBarExtra",
+        "com.apple.SafariPlatformSupport.Helper"
+    ]
+    private static let electronIDEBundleIDs: Set<String> = [
+        "com.google.antigravity",
+        "com.microsoft.VSCode",
+        "com.microsoft.VSCodeInsiders",
+        "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf"
+    ]
     private static let strippedModifierFlags: CGEventFlags = [
         .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskAlphaShift, .maskSecondaryFn
     ]
@@ -369,49 +390,213 @@ public final class EventTapManager: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: third)
     }
 
-    /// Reads macOS session Secure Event Input state (`IsSecureEventInputEnabled` + holder PID)
-    /// without blocking typing globally across unaffected apps.
-    public func refreshSecureInputStatus() {
-        let rawSecure = IsSecureEventInputEnabled()
-        var active = rawSecure
-        var holderPID: pid_t?
-        var holderName: String?
+    private static func readSecureInputStateFromIOKit() -> (screenLocked: Bool, holderPID: pid_t?) {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOResources"))
+        defer {
+            if service != 0 {
+                IOObjectRelease(service)
+            }
+        }
+        if service != 0,
+           let entries = IORegistryEntryCreateCFProperty(
+               service,
+               "IOConsoleUsers" as CFString,
+               kCFAllocatorDefault,
+               0
+           )?.takeRetainedValue() as? [[String: Any]],
+           !entries.isEmpty {
+            let currentUID = getuid()
+            let userEntry = entries.first { entry in
+                let uidMatch = (entry["kCGSSessionUserIDKey"] as? NSNumber)?.uint32Value == currentUID
+                let onConsole = (entry["kCGSSessionOnConsoleKey"] as? Bool) != false
+                return uidMatch && onConsole
+            } ?? entries.first { entry in
+                (entry["kCGSSessionOnConsoleKey"] as? Bool) != false
+            } ?? entries.first
 
-        if rawSecure, let dict = CGSessionCopyCurrentDictionary() as? [String: Any] {
-            if let screenLocked = dict["CGSSessionScreenIsLocked"] as? Bool, screenLocked {
-                active = false
-            } else if let rawPID = (dict["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, rawPID > 0 {
-                let app = NSRunningApplication(processIdentifier: rawPID)
-                if app?.bundleIdentifier == "com.apple.loginwindow" {
-                    active = false
-                } else {
-                    holderPID = rawPID
-                    holderName = app?.localizedName ?? app?.bundleIdentifier ?? "PID \(rawPID)"
-                }
+            if let entry = userEntry {
+                let locked = (entry["CGSSessionScreenIsLocked"] as? Bool) ?? false
+                let rawPID = (entry["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value
+                let holderPID = (rawPID ?? 0) > 0 ? rawPID : nil
+                return (locked, holderPID)
             }
         }
 
-        let blockedFrontmost: Bool
-        if active && !cachedIsSecureTextField {
-            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-            blockedFrontmost = (holderPID == nil || holderPID == frontPID)
-        } else {
-            blockedFrontmost = false
+        if let dict = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            let locked = (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
+            let rawPID = (dict["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value
+            let holderPID = (rawPID ?? 0) > 0 ? rawPID : nil
+            return (locked, holderPID)
         }
+        return (false, nil)
+    }
 
+    private func startSecureInputMonitorTimer() {
+        guard secureInputMonitorTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshSecureInputStatus()
+            }
+        }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        secureInputMonitorTimer = timer
+    }
+
+    private func stopSecureInputMonitorTimer() {
+        secureInputMonitorTimer?.invalidate()
+        secureInputMonitorTimer = nil
+    }
+
+    private func publishSecureInputState(
+        active: Bool,
+        blockedFrontmost: Bool,
+        holderName: String?,
+        holderPID: pid_t?,
+        holderBundleID: String?
+    ) {
         let changed = (isSecureInputActive != active) ||
             (isFrontmostBlockedBySecureInput != blockedFrontmost) ||
             (secureInputHolderName != holderName) ||
-            (secureInputHolderPID != holderPID)
+            (secureInputHolderPID != holderPID) ||
+            (secureInputHolderBundleID != holderBundleID)
 
         isSecureInputActive = active
         isFrontmostBlockedBySecureInput = blockedFrontmost
         secureInputHolderName = holderName
         secureInputHolderPID = holderPID
+        secureInputHolderBundleID = holderBundleID
 
         if changed {
             onSecureInputStateChanged?()
         }
+    }
+
+    /// Reads macOS session Secure Event Input state (`IsSecureEventInputEnabled` + `IOKit` `IOConsoleUsers` holder PID)
+    /// without self-blaming VietGo or misattributing the lock to whichever window happens to be frontmost.
+    public func refreshSecureInputStatus(bypassDebounce: Bool = false) {
+        let rawSecure = IsSecureEventInputEnabled()
+        guard rawSecure && !cachedIsSecureTextField else {
+            secureInputDetectedAt = nil
+            stopSecureInputMonitorTimer()
+            publishSecureInputState(
+                active: false,
+                blockedFrontmost: false,
+                holderName: nil,
+                holderPID: nil,
+                holderBundleID: nil
+            )
+            return
+        }
+
+        let (screenLocked, rawPID) = Self.readSecureInputStateFromIOKit()
+        if screenLocked {
+            secureInputDetectedAt = nil
+            stopSecureInputMonitorTimer()
+            publishSecureInputState(
+                active: false,
+                blockedFrontmost: false,
+                holderName: nil,
+                holderPID: nil,
+                holderBundleID: nil
+            )
+            return
+        }
+
+        var resolvedPID: pid_t?
+        var resolvedName: String?
+        var resolvedBundle: String?
+
+        if let pid = rawPID, pid > 0 {
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let app = NSRunningApplication(processIdentifier: pid)
+            let bundle = app?.bundleIdentifier
+            if let bundle, Self.systemAuthSecureInputBundleIDs.contains(bundle) {
+                secureInputDetectedAt = nil
+                startSecureInputMonitorTimer()
+                publishSecureInputState(
+                    active: false,
+                    blockedFrontmost: false,
+                    holderName: nil,
+                    holderPID: nil,
+                    holderBundleID: nil
+                )
+                return
+            }
+            if pid != ownPID && bundle != "org.vietgo.VietGo" {
+                resolvedPID = pid
+                resolvedBundle = bundle
+                resolvedName = app?.localizedName ?? bundle ?? "PID \(pid)"
+            }
+        }
+
+        startSecureInputMonitorTimer()
+
+        let now = CFAbsoluteTimeGetCurrent()
+        if secureInputDetectedAt == nil {
+            secureInputDetectedAt = now
+        }
+        let effectiveActive = bypassDebounce || isSecureInputActive || (now - (secureInputDetectedAt ?? now) >= 1.5)
+
+        let blockedFrontmost: Bool
+        if effectiveActive, let resolvedPID {
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+            blockedFrontmost = (resolvedPID == frontPID)
+        } else {
+            blockedFrontmost = false
+        }
+
+        publishSecureInputState(
+            active: effectiveActive,
+            blockedFrontmost: blockedFrontmost,
+            holderName: effectiveActive ? resolvedName : nil,
+            holderPID: effectiveActive ? resolvedPID : nil,
+            holderBundleID: effectiveActive ? resolvedBundle : nil
+        )
+    }
+
+    public var secureInputBannerTitle: String {
+        if let holder = secureInputHolderName {
+            return "\(holder) đang bật khóa bảo vệ bàn phím (Secure Input)"
+        }
+        return "macOS đang bật chế độ bảo vệ bàn phím (Secure Input)"
+    }
+
+    public var secureInputBannerMessage: String {
+        if let bundle = secureInputHolderBundleID, Self.electronIDEBundleIDs.contains(bundle),
+           let holder = secureInputHolderName {
+            return "macOS đang tạm chặn bộ gõ riêng trong \(holder) (các ứng dụng khác vẫn gõ tiếng Việt bình thường). Hãy chạy Reload Window trong \(holder) hoặc nhấn ⌃⌘Q để nhả khóa."
+        }
+        if let bundle = secureInputHolderBundleID, browserBundleIDs.contains(bundle),
+           let holder = secureInputHolderName {
+            return "Một tab hoặc hộp thoại mật khẩu trong \(holder) đang bật chế độ bảo vệ bàn phím (các ứng dụng khác vẫn gõ tiếng Việt bình thường). Hãy rời con trỏ khỏi ô mật khẩu trong \(holder), tải lại tab (⌘R) hoặc nhấn ⌃⌘Q để nhả khóa."
+        }
+        if let holder = secureInputHolderName {
+            return "macOS đang tạm chặn bộ gõ riêng trong \(holder) (các ứng dụng khác vẫn gõ tiếng Việt bình thường). Hãy đóng ô nhập mật khẩu trong \(holder), khởi động lại ứng dụng hoặc nhấn ⌃⌘Q để nhả khóa."
+        }
+        return "Một hộp thoại mật khẩu vừa bật khóa bảo vệ bàn phím hệ thống. Các ứng dụng thông thường vẫn gõ được tiếng Việt; nếu một cửa sổ bị mất dấu, hãy đóng hộp thoại mật khẩu hoặc nhấn ⌃⌘Q rồi mở lại."
+    }
+
+    public var secureInputMenuTitle: String {
+        if let holder = secureInputHolderName {
+            return isFrontmostBlockedBySecureInput
+                ? "Secure Input đang khóa phím (\(holder))"
+                : "Secure Input đang bật ở \(holder)"
+        }
+        return "Secure Input đang bật trên macOS"
+    }
+
+    public var secureInputMenuHint: String {
+        if !isFrontmostBlockedBySecureInput {
+            return "Cửa sổ hiện tại và các app khác vẫn gõ tiếng Việt bình thường"
+        }
+        if let bundle = secureInputHolderBundleID, Self.electronIDEBundleIDs.contains(bundle) {
+            return "Chạy Reload Window trong app này hoặc nhấn Ctrl+Cmd+Q"
+        }
+        if let bundle = secureInputHolderBundleID, browserBundleIDs.contains(bundle) {
+            return "Rời con trỏ khỏi ô mật khẩu trên tab đang mở (hoặc nhấn ⌘R / Ctrl+Cmd+Q)"
+        }
+        return "Đóng ô nhập mật khẩu hoặc nhấn Ctrl+Cmd+Q để nhả khóa"
     }
 
     /// Synchronously checks whether the focused AX element is still an `AXSecureTextField`.
@@ -537,6 +722,7 @@ public final class EventTapManager: ObservableObject {
         secondaryFocusRefreshWorkItem = nil
         tertiaryFocusRefreshWorkItem?.cancel()
         tertiaryFocusRefreshWorkItem = nil
+        stopSecureInputMonitorTimer()
         pollTimer?.invalidate()
         pollTimer = nil
         watchdogTimer?.invalidate()

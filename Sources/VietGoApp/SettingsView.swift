@@ -144,7 +144,7 @@ struct SettingsView: View {
 
             Button {
                 if showSecurePill {
-                    tapManager.refreshSecureInputStatus()
+                    tapManager.refreshSecureInputStatus(bypassDebounce: true)
                 } else {
                     selectedTab = .shortcuts
                 }
@@ -225,17 +225,16 @@ struct SettingsView: View {
     }
 
     private var secureInputBanner: some View {
-        let holder = tapManager.secureInputHolderName ?? "Ứng dụng đang mở"
-        return HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "lock.trianglebadge.exclamationmark.fill")
                 .font(.system(size: 14))
                 .foregroundStyle(.orange)
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(holder) đang giữ khóa bàn phím hệ thống (Secure Input)")
+                Text(tapManager.secureInputBannerTitle)
                     .font(.system(size: 12.5, weight: .semibold))
-                Text("macOS tạm chặn bộ gõ trong riêng cửa sổ app này (các app khác vẫn gõ bình thường). Hãy chạy Reload Window trong \(holder) hoặc nhấn ⌃⌘Q để nhả khóa.")
+                Text(tapManager.secureInputBannerMessage)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -244,7 +243,7 @@ struct SettingsView: View {
             Spacer(minLength: 8)
 
             Button("Kiểm tra lại") {
-                tapManager.refreshSecureInputStatus()
+                tapManager.refreshSecureInputStatus(bypassDebounce: true)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
