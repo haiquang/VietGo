@@ -2,6 +2,13 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.7] - 2026-12-04
+
+### Cải tiến & Sửa lỗi
+- **Đã sửa lỗi báo nhầm VietGo tự giữ khóa bàn phím trong Cài đặt:** Khi một ứng dụng khác (như trình duyệt đang đặt con trỏ ở ô mật khẩu) tạm bật chế độ bảo vệ bàn phím của macOS rồi bạn bấm mở cửa sổ **VietGo**, ứng dụng giờ đây hiển thị đúng tên ứng dụng thực sự đang giữ khóa thay vì nhận nhầm về **VietGo**.
+- **Đã cải thiện cơ chế tự ẩn cảnh báo và lọc bỏ các nhịp khóa thoáng qua:** Tự động bỏ qua các khoảnh khắc bảo vệ bàn phím ngắn khi bạn lướt qua ô mật khẩu hoặc hộp thoại xác thực của hệ thống, đồng thời tự gỡ biểu tượng **`V!`** và thanh cảnh báo ngay khi ứng dụng kia nhả khóa mà không cần bấm **Kiểm tra lại**.
+- **Đã bổ sung hướng dẫn xử lý sát theo từng nhóm ứng dụng:** Hiển thị gợi ý phù hợp riêng cho trình duyệt web (rời con trỏ khỏi ô mật khẩu hoặc tải lại tab `⌘R`), công cụ lập trình (tải lại cửa sổ làm việc) và các ứng dụng macOS khác.
+
 ## [1.0.6] - 2026-12-03
 
 ### Cải tiến & Sửa lỗi
