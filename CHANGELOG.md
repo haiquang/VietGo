@@ -2,6 +2,12 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.8] - 2026-12-04
+
+### Cải tiến & Sửa lỗi
+- **Đã sửa dứt điểm lỗi lặp chữ đầu khi gõ dấu mũ và dấu thanh trên giao diện thanh địa chỉ mới của Chrome:** Khắc phục tình trạng gõ các từ có `â`, `ê`, `ô` và dấu thanh (như `â`, `ê`, `ôn`, `còn`) vẫn bị nhân đôi chữ thành `aâ`, `eê`, `oôn`, `coòn` trên thanh địa chỉ mở rộng đa dòng mới của Google Chrome và các ô tìm kiếm có tự động điền gợi ý.
+- **Đã mở rộng khả năng nhận diện các phiên bản trình duyệt nhân Chromium:** Tương thích đồng nhất với các nhánh trình duyệt phát triển (Beta, Dev, Canary) và các khung gợi ý tách rời của Chrome, Brave, Edge, Arc, Opera, Vivaldi, Firefox và Cốc Cốc mà không làm nháy chữ khi soạn văn bản nhiều dòng.
+
 ## [1.0.7] - 2026-12-04
 
 ### Cải tiến & Sửa lỗi
