@@ -168,6 +168,7 @@ HTML_PAGE = r"""<!doctype html>
         <span class="badge" id="omnibox-badge">suggestion: none</span>
       </div>
       <input id="omnibox-input" type="text" autocomplete="off" spellcheck="false" placeholder="Gõ thử: ddaf nawngx, thuwr nghieemj..." />
+      <textarea id="webui-omnibox-textarea" rows="1" autocomplete="off" spellcheck="false" role="combobox" style="margin-top: 8px; min-height: 38px; resize: none;" placeholder="Chrome 158 WebUI Omnibox (<textarea role=combobox> inline autocomplete)..."></textarea>
     </div>
 
     <div class="card">
@@ -315,6 +316,38 @@ HTML_PAGE = r"""<!doctype html>
       }
     });
 
+    const webuiOmnibox = document.getElementById("webui-omnibox-textarea");
+    window.qaWebuiOmniboxSubmissions = [];
+    webuiOmnibox.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        window.qaWebuiOmniboxSubmissions.push(webuiOmnibox.value);
+        webuiOmnibox.value = "";
+        omniboxBadge.textContent = "webui-submitted: " + window.qaWebuiOmniboxSubmissions.length;
+      }
+    });
+    webuiOmnibox.addEventListener("input", (e) => {
+      const val = webuiOmnibox.value;
+      if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
+        omniboxBadge.textContent = "webui-suggestion: deleted";
+        return;
+      }
+      if (val.includes("\u202F") || val.includes("\u3164") || val.includes("\n") || val.endsWith(" ") || val.length < 1) {
+        omniboxBadge.textContent = "webui-suggestion: none";
+        return;
+      }
+      const atEnd = webuiOmnibox.selectionStart === val.length && webuiOmnibox.selectionEnd === val.length;
+      if (!atEnd) return;
+      const match = suggestions.find((s) => s.startsWith(val) && s.length > val.length);
+      if (match) {
+        webuiOmnibox.value = match;
+        webuiOmnibox.setSelectionRange(val.length, match.length);
+        omniboxBadge.textContent = "webui-suggestion: " + match;
+      } else {
+        omniboxBadge.textContent = "webui-suggestion: none";
+      }
+    });
+
     const textarea = document.getElementById("markdown-textarea");
     const textareaCount = document.getElementById("textarea-count");
     textarea.addEventListener("input", () => {
@@ -449,6 +482,8 @@ HTML_PAGE = r"""<!doctype html>
     window.qaResetAll = () => {
       omnibox.value = "";
       window.qaOmniboxSubmissions = [];
+      webuiOmnibox.value = "";
+      window.qaWebuiOmniboxSubmissions = [];
       omniboxBadge.textContent = "suggestion: none";
       textarea.value = "";
       textareaCount.textContent = "0 chars";

@@ -37,7 +37,6 @@ public final class EventTapManager: ObservableObject {
     private var focusGeneration: UInt64 = 0
     private var frontmostBundleID: String = ""
     private var cachedFocusedBundleID: String = ""
-    private var cachedIsExplicitWebTextArea: Bool = false
     private var cachedIsCanvasNonTextInDesignApp: Bool = false
     private var cachedIsSecureTextField: Bool = false
     private var isIncompatibleInputSource: Bool = false
@@ -228,7 +227,6 @@ public final class EventTapManager: ObservableObject {
                 strongSelf.frontmostBundleID = bundleID
                 strongSelf.cachedFocusedBundleID = bundleID
                 if didSwitchApp {
-                    strongSelf.cachedIsExplicitWebTextArea = false
                     strongSelf.cachedIsCanvasNonTextInDesignApp = false
                     strongSelf.cachedIsSecureTextField = false
                     strongSelf.engine.reset(clearHistory: true)
@@ -567,7 +565,7 @@ public final class EventTapManager: ObservableObject {
            let holder = secureInputHolderName {
             return "macOS đang tạm chặn bộ gõ riêng trong \(holder) (các ứng dụng khác vẫn gõ tiếng Việt bình thường). Hãy chạy Reload Window trong \(holder) hoặc nhấn ⌃⌘Q để nhả khóa."
         }
-        if let bundle = secureInputHolderBundleID, browserBundleIDs.contains(bundle),
+        if let bundle = secureInputHolderBundleID, isBrowserBundle(bundle),
            let holder = secureInputHolderName {
             return "Một tab hoặc hộp thoại mật khẩu trong \(holder) đang bật chế độ bảo vệ bàn phím (các ứng dụng khác vẫn gõ tiếng Việt bình thường). Hãy rời con trỏ khỏi ô mật khẩu trong \(holder), tải lại tab (⌘R) hoặc nhấn ⌃⌘Q để nhả khóa."
         }
@@ -593,7 +591,7 @@ public final class EventTapManager: ObservableObject {
         if let bundle = secureInputHolderBundleID, Self.electronIDEBundleIDs.contains(bundle) {
             return "Chạy Reload Window trong app này hoặc nhấn Ctrl+Cmd+Q"
         }
-        if let bundle = secureInputHolderBundleID, browserBundleIDs.contains(bundle) {
+        if let bundle = secureInputHolderBundleID, isBrowserBundle(bundle) {
             return "Rời con trỏ khỏi ô mật khẩu trên tab đang mở (hoặc nhấn ⌘R / Ctrl+Cmd+Q)"
         }
         return "Đóng ô nhập mật khẩu hoặc nhấn Ctrl+Cmd+Q để nhả khóa"
@@ -634,7 +632,6 @@ public final class EventTapManager: ObservableObject {
         let generation = focusGeneration
         let element = systemWideElement
         let designApps = designCanvasBundleIDs
-        let browsers = browserBundleIDs
         axQueryQueue.async { [weak self] in
             var focusedAppRef: CFTypeRef?
             let err = AXUIElementCopyAttributeValue(
@@ -652,7 +649,6 @@ public final class EventTapManager: ObservableObject {
                 }
             }
 
-            var isExplicitWebTextArea = false
             var isCanvasNonText = false
             var isSecureTextField = false
             var focusedUIRef: CFTypeRef?
@@ -676,17 +672,9 @@ public final class EventTapManager: ObservableObject {
                     }
                 }
 
-                if let bundle = resolvedBundle {
-                    if browsers.contains(bundle) {
-                        // Chrome/browsers often expose degraded AX roles ("", "AXWindow", "AXUnknown", "AXGroup")
-                        // for address bars, search inputs, and web fields. Only skip the empty-char prefix when AX
-                        // explicitly confirms a multiline web editor (AXTextArea).
-                        isExplicitWebTextArea = (role == "AXTextArea")
-                    }
-                    if designApps.contains(bundle) {
-                        let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea"]
-                        isCanvasNonText = !role.isEmpty && !editableRoles.contains(role)
-                    }
+                if let bundle = resolvedBundle, designApps.contains(bundle) {
+                    let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea"]
+                    isCanvasNonText = !role.isEmpty && !editableRoles.contains(role)
                 }
             }
 
@@ -694,11 +682,12 @@ public final class EventTapManager: ObservableObject {
                 guard let self, self.focusGeneration == generation else { return }
                 if let resolvedBundle, !resolvedBundle.isEmpty {
                     self.cachedFocusedBundleID = resolvedBundle
+                } else if !self.frontmostBundleID.isEmpty {
+                    self.cachedFocusedBundleID = self.frontmostBundleID
                 }
                 if !self.cachedIsSecureTextField && isSecureTextField {
                     self.engine.reset(clearHistory: true)
                 }
-                self.cachedIsExplicitWebTextArea = isExplicitWebTextArea
                 self.cachedIsCanvasNonTextInDesignApp = isCanvasNonText
                 self.cachedIsSecureTextField = isSecureTextField
                 self.refreshSecureInputStatus()
@@ -755,7 +744,10 @@ public final class EventTapManager: ObservableObject {
                 if strongSelf.pendingModifierOnlyMatch {
                     strongSelf.keyPressedDuringModifierHold = true
                 }
-                strongSelf.cachedIsExplicitWebTextArea = false
+                if let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, !frontBundle.isEmpty {
+                    strongSelf.frontmostBundleID = frontBundle
+                    strongSelf.cachedFocusedBundleID = frontBundle
+                }
                 strongSelf.cachedIsSecureTextField = false
                 strongSelf.engine.reset(clearHistory: true)
                 strongSelf.scheduleFocusRefreshPair()
@@ -1040,26 +1032,21 @@ public final class EventTapManager: ObservableObject {
             return nil
         }
 
-        // Immediately unlatch cachedIsExplicitWebTextArea on shortcuts that can move focus out of a
-        // web <textarea> into Chrome's Omnibox, a new tab/window, find bar, or system launcher
+        // Refresh focus caches on shortcuts that can move focus into Chrome's Omnibox,
+        // a new tab/window, find bar, or system launcher
         // (e.g. Cmd+T, Cmd+L, Cmd+N, Cmd+W, Cmd+K, Cmd+F, Cmd+1..9, Cmd+[/], Cmd/Opt+Space, Ctrl+Tab).
         let isCommandNavigationShortcut = currentModifiers.contains(.maskCommand) &&
             !Self.inFieldCommandKeyCodes.contains(keyCode)
         let isAltSpaceLauncher = (keyCode == 49 && currentModifiers.contains(.maskAlternate))
         let isControlTabSwitch = (keyCode == 48 && currentModifiers.contains(.maskControl))
         if isCommandNavigationShortcut || isAltSpaceLauncher || isControlTabSwitch {
-            cachedIsExplicitWebTextArea = false
             cachedIsCanvasNonTextInDesignApp = false
             cachedIsSecureTextField = false
             scheduleFocusRefreshPair()
         }
 
-        // Tab / Return / Enter / Escape can move focus out of a password field or modal;
-        // Tab and Escape can also exit a web <textarea> (Return stays inside multiline <textarea>).
+        // Tab / Return / Enter / Escape can move focus out of a password field or modal.
         if keyCode == 48 || keyCode == 36 || keyCode == 76 || keyCode == 53 {
-            if keyCode == 48 || keyCode == 53 {
-                cachedIsExplicitWebTextArea = false
-            }
             cachedIsSecureTextField = false
             engine.reset(clearHistory: true)
             scheduleFocusRefreshPair()
@@ -1103,7 +1090,7 @@ public final class EventTapManager: ObservableObject {
             let targetBundle = activeTargetBundleID
             if lastReplacementAt > 0 {
                 let expectsInlineAutocomplete = alwaysAutocompleteBundleIDs.contains(targetBundle) ||
-                    (browserBundleIDs.contains(targetBundle) && !cachedIsExplicitWebTextArea)
+                    isBrowserBundle(targetBundle)
                 let minGap: CFAbsoluteTime = expectsInlineAutocomplete ? 0.038 : 0.026
                 let elapsed = CFAbsoluteTimeGetCurrent() - lastReplacementAt
                 if elapsed >= 0 && elapsed < minGap {
@@ -1247,7 +1234,7 @@ public final class EventTapManager: ObservableObject {
         }
 
         let expectsInlineAutocomplete = alwaysAutocompleteBundleIDs.contains(targetBundle) ||
-            (browserBundleIDs.contains(targetBundle) && !cachedIsExplicitWebTextArea)
+            isBrowserBundle(targetBundle)
         if expectsInlineAutocomplete && lastNonBackspaceKeyAt > 0 {
             let elapsed = CFAbsoluteTimeGetCurrent() - lastNonBackspaceKeyAt
             if elapsed >= 0 && elapsed < 0.038 {
@@ -1333,6 +1320,22 @@ public final class EventTapManager: ObservableObject {
         return NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
     }
 
+    private func isBrowserBundle(_ bundleID: String) -> Bool {
+        if browserBundleIDs.contains(bundleID) {
+            return true
+        }
+        return bundleID.hasPrefix("com.google.Chrome") ||
+            bundleID.hasPrefix("org.chromium.") ||
+            bundleID.hasPrefix("com.brave.Browser") ||
+            bundleID.hasPrefix("com.microsoft.edgemac") ||
+            bundleID.hasPrefix("com.microsoft.Edge") ||
+            bundleID.hasPrefix("company.thebrowser.") ||
+            bundleID.hasPrefix("com.operasoftware.") ||
+            bundleID.hasPrefix("com.vivaldi.") ||
+            bundleID.hasPrefix("org.mozilla.") ||
+            bundleID.hasPrefix("com.coccoc.")
+    }
+
     private func isTerminalOrPTYApp(_ bundleID: String) -> Bool {
         if terminalAndPTYBundleIDs.contains(bundleID) {
             return true
@@ -1362,13 +1365,13 @@ public final class EventTapManager: ObservableObject {
         guard let source = privateEventSource ?? CGEventSource(stateID: .privateState) else { return }
 
         let targetBundle = activeTargetBundleID
-        let isBrowser = browserBundleIDs.contains(targetBundle)
+        let isBrowser = isBrowserBundle(targetBundle)
         let isSafari = (targetBundle == "com.apple.Safari" || targetBundle == "com.apple.SafariTechnologyPreview")
         let isMicrosoftOffice = microsoftOfficeBundleIDs.contains(targetBundle)
         let decomposeAcuteY = requiresDecomposedAcuteY(targetBundle)
         let applyAutocompleteFix = useAutocompleteFix &&
             backspaceCount > 0 &&
-            (alwaysAutocompleteBundleIDs.contains(targetBundle) || (isBrowser && !cachedIsExplicitWebTextArea))
+            (alwaysAutocompleteBundleIDs.contains(targetBundle) || isBrowser)
         let applyTerminalPacing = isTerminalOrPTYApp(targetBundle)
         let sendCharByChar = isSafari && !applyAutocompleteFix
 

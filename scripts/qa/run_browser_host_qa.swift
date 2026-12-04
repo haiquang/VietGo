@@ -1133,6 +1133,16 @@ enum BrowserHostQAMain {
                 isChatSubmit: false,
                 customReadoutJS: "document.getElementById('markdown-textarea').value + ' | ' + (window.qaOmniboxSubmissions || []).concat([document.getElementById('omnibox-input').value]).join(' / ')",
                 domAssertionJS: "document.activeElement && document.activeElement.id === 'omnibox-input'"
+            ),
+            BrowserQACase(
+                name: "R6_06_WebUIOmniboxTextareaCombobox_SingleCharAutocomplete_AaEeOoConf",
+                selector: "#webui-omnibox-textarea",
+                speed: fast140,
+                input: "aa\noon\nee\nconf",
+                expected: "â / ôn / ê / còn",
+                isChatSubmit: false,
+                customReadoutJS: "(window.qaWebuiOmniboxSubmissions || []).concat([document.getElementById('webui-omnibox-textarea').value]).join(' / ')",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'webui-omnibox-textarea'"
             )
             // APPEND NEW ROUND CASES (`R6_XX_...`) BELOW THIS LINE
         ]
