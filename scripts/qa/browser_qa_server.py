@@ -276,6 +276,41 @@ HTML_PAGE = r"""<!doctype html>
       "làm việc từ xa"
     ];
 
+    const IGNORABLE_HOST_CHARS_RE = /[\u1160\u200B\u2060\u3164\uFFA0]/g;
+
+    function attachMockOmniboxAutocomplete(el, badgePrefix, rejectNewline) {
+      el.addEventListener("input", (e) => {
+        const val = el.value;
+        if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
+          omniboxBadge.textContent = badgePrefix + "deleted";
+          return;
+        }
+        if (val.includes("\u202F") || (rejectNewline && val.includes("\n")) || val.endsWith(" ") || val.length < 1) {
+          omniboxBadge.textContent = badgePrefix + "none";
+          return;
+        }
+        const atEnd = el.selectionStart === val.length && el.selectionEnd === val.length;
+        if (!atEnd) return;
+        // Mirror Chromium FixupURL / UTS #46 IDNA stripping Default_Ignorable_Code_Points
+        // (such as U+3164, U+2060, U+1160, U+FFA0, U+200B) and OmniboxViewViews's backward
+        // selection {display_text.size(), user_text.length()}.
+        const canonicalVal = val.replace(IGNORABLE_HOST_CHARS_RE, "");
+        if (canonicalVal.length < 1) {
+          omniboxBadge.textContent = badgePrefix + "none";
+          return;
+        }
+        const match = suggestions.find((s) => s.startsWith(canonicalVal) && s.length > canonicalVal.length);
+        if (match) {
+          const suffix = match.slice(canonicalVal.length);
+          el.value = val + suffix;
+          el.setSelectionRange(val.length, val.length + suffix.length, "backward");
+          omniboxBadge.textContent = badgePrefix + match;
+        } else {
+          omniboxBadge.textContent = badgePrefix + "none";
+        }
+      });
+    }
+
     const omnibox = document.getElementById("omnibox-input");
     const omniboxBadge = document.getElementById("omnibox-badge");
     window.qaOmniboxSubmissions = [];
@@ -294,27 +329,7 @@ HTML_PAGE = r"""<!doctype html>
         omniboxBadge.textContent = "submitted: " + window.qaOmniboxSubmissions.length;
       }
     });
-    omnibox.addEventListener("input", (e) => {
-      const val = omnibox.value;
-      if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
-        omniboxBadge.textContent = "suggestion: deleted";
-        return;
-      }
-      if (val.includes("\u202F") || val.includes("\u3164") || val.endsWith(" ") || val.length < 1) {
-        omniboxBadge.textContent = "suggestion: none";
-        return;
-      }
-      const atEnd = omnibox.selectionStart === val.length && omnibox.selectionEnd === val.length;
-      if (!atEnd) return;
-      const match = suggestions.find((s) => s.startsWith(val) && s.length > val.length);
-      if (match) {
-        omnibox.value = match;
-        omnibox.setSelectionRange(val.length, match.length);
-        omniboxBadge.textContent = "suggestion: " + match;
-      } else {
-        omniboxBadge.textContent = "suggestion: none";
-      }
-    });
+    attachMockOmniboxAutocomplete(omnibox, "suggestion: ", false);
 
     const webuiOmnibox = document.getElementById("webui-omnibox-textarea");
     window.qaWebuiOmniboxSubmissions = [];
@@ -326,27 +341,7 @@ HTML_PAGE = r"""<!doctype html>
         omniboxBadge.textContent = "webui-submitted: " + window.qaWebuiOmniboxSubmissions.length;
       }
     });
-    webuiOmnibox.addEventListener("input", (e) => {
-      const val = webuiOmnibox.value;
-      if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
-        omniboxBadge.textContent = "webui-suggestion: deleted";
-        return;
-      }
-      if (val.includes("\u202F") || val.includes("\u3164") || val.includes("\n") || val.endsWith(" ") || val.length < 1) {
-        omniboxBadge.textContent = "webui-suggestion: none";
-        return;
-      }
-      const atEnd = webuiOmnibox.selectionStart === val.length && webuiOmnibox.selectionEnd === val.length;
-      if (!atEnd) return;
-      const match = suggestions.find((s) => s.startsWith(val) && s.length > val.length);
-      if (match) {
-        webuiOmnibox.value = match;
-        webuiOmnibox.setSelectionRange(val.length, match.length);
-        omniboxBadge.textContent = "webui-suggestion: " + match;
-      } else {
-        omniboxBadge.textContent = "webui-suggestion: none";
-      }
-    });
+    attachMockOmniboxAutocomplete(webuiOmnibox, "webui-suggestion: ", true);
 
     const textarea = document.getElementById("markdown-textarea");
     const textareaCount = document.getElementById("textarea-count");

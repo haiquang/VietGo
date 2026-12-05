@@ -384,7 +384,9 @@ private func postHardwareSequence(_ input: String, speed: SpeedProfile, targetPI
             kd.setIntegerValueField(.eventSourceUserData, value: testEventMarker)
             kd.post(tap: .cghidEventTap)
         }
-        usleep(1000)
+        // Synthetic key-repeat events (`isAutorepeat = true`) represent a held key; posting keyUp
+        // 1ms later while keyDown crosses an out-of-process HID tap lets WindowServer drop keyDown.
+        usleep(spec.isAutorepeat ? 10_000 : 1000)
         if let ku = CGEvent(keyboardEventSource: privateSource, virtualKey: spec.keyCode, keyDown: false) {
             ku.flags.subtract(clearMask)
             ku.flags.formUnion(spec.flags)
@@ -646,7 +648,7 @@ private func buildStartTelemetryJS(
         if (cur.includes('\\u0259') && visibleSentinelFrames.length < 25) {
           visibleSentinelFrames.push({ tMs: Math.round(now - t0), phase, tail: cur.slice(-16) });
         }
-        if (cur.includes('\\u3164') && zeroWidthSentinelFrames.length < 25) {
+        if ((cur.includes('\\u3164') || cur.includes('\\u200c') || cur.includes('\\u200e')) && zeroWidthSentinelFrames.length < 25) {
           zeroWidthSentinelFrames.push({ tMs: Math.round(now - t0), phase, tail: cur.slice(-16) });
         }
         if (cur !== prevFrameVal) {
@@ -1143,6 +1145,16 @@ enum BrowserHostQAMain {
                 isChatSubmit: false,
                 customReadoutJS: "(window.qaWebuiOmniboxSubmissions || []).concat([document.getElementById('webui-omnibox-textarea').value]).join(' / ')",
                 domAssertionJS: "document.activeElement && document.activeElement.id === 'webui-omnibox-textarea'"
+            ),
+            BrowserQACase(
+                name: "R6_07_OmniboxAutocomplete_ShiftLeft_UppercaseAndBreve_NoReinline",
+                selector: "#omnibox-input",
+                speed: fast140,
+                input: "Aa\nAw\naaw\noong\nconf",
+                expected: "Â / Ă / ă / ông / còn",
+                isChatSubmit: false,
+                customReadoutJS: "(window.qaOmniboxSubmissions || []).concat([document.getElementById('omnibox-input').value]).join(' / ')",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'omnibox-input'"
             )
             // APPEND NEW ROUND CASES (`R6_XX_...`) BELOW THIS LINE
         ]
@@ -1324,7 +1336,9 @@ enum BrowserHostQAMain {
             let hasSentinelLeak = actual.contains("\u{202F}") ||
                 actual.contains("\u{2060}") ||
                 actual.contains("\u{0259}") ||
-                actual.contains("\u{3164}")
+                actual.contains("\u{3164}") ||
+                actual.contains("\u{200C}") ||
+                actual.contains("\u{200E}")
             let isNFC = (actual == actual.precomposedStringWithCanonicalMapping)
             let ok = (burstError == nil) && (stepProbeError == nil) && (actual == item.expected) && domOk && !hasSentinelLeak && isNFC
             let status = ok ? "PASS" : "FAIL"

@@ -1385,13 +1385,24 @@ public final class EventTapManager: ObservableObject {
         let settleDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice) ? 3000 : 200
 
         if applyAutocompleteFix {
-            // Keep U+3164 (0.00 px invisible Hangul Filler) so zero glyph flash occurs, while giving
-            // Chromium's BridgedContentView (`insertText:` -> `deleteBackward:`) + OmniboxViewViews
-            // >= 0.9-1.6 ms per phase (~3.5 ms total, still < half a 120Hz frame) so no Backspace drops.
-            postUnicodeChunk([0x3164], source: source, proxy: proxy)
-            usleep(1000)
-            postBackspaces(count: backspaceCount + 1, source: source, delayMicros: backspaceStepDelay, proxy: proxy)
-            usleep(afterBackspaceWait)
+            if isBrowser {
+                // Chromium's OmniboxViewViews places inline autocompletion as a backward selection
+                // {display_text.size(), user_text.length()}, while regular web fields have an empty
+                // caret selection. A single Shift+Left extends selection left by 1 character (consuming
+                // both any inline autocompletion and the first typed character to replace) before
+                // sending `backspaceCount` Backspaces—requiring no invisible sentinel character that
+                // Chromium UTS #46 IDNA would strip (`U+3164`/`U+2060`) or WebKit/UAX #29 would
+                // swallow/merge (`U+200C`/`U+200E`).
+                postShiftLeftArrow(source: source, proxy: proxy)
+                usleep(500)
+                postBackspaces(count: backspaceCount, source: source, delayMicros: backspaceStepDelay, proxy: proxy)
+                usleep(afterBackspaceWait)
+            } else {
+                postUnicodeChunk([0x3164], source: source, proxy: proxy)
+                usleep(1000)
+                postBackspaces(count: backspaceCount + 1, source: source, delayMicros: backspaceStepDelay, proxy: proxy)
+                usleep(afterBackspaceWait)
+            }
         } else if backspaceCount > 0 {
             postBackspaces(count: backspaceCount, source: source, delayMicros: backspaceStepDelay, proxy: proxy)
             usleep(afterBackspaceWait)
@@ -1415,14 +1426,30 @@ public final class EventTapManager: ObservableObject {
         }
     }
 
-    private func postSyntheticEvent(_ event: CGEvent, proxy: CGEventTapProxy?) {
+    private func postSyntheticEvent(
+        _ event: CGEvent,
+        additionalFlags: CGEventFlags = [],
+        proxy: CGEventTapProxy?
+    ) {
         // Strip modifier bits while preserving system flags (e.g. NX_NONCOALESCEDMASK / 0x20000000)
         event.flags.subtract(Self.strippedModifierFlags)
+        if !additionalFlags.isEmpty {
+            event.flags.formUnion(additionalFlags)
+        }
         event.setIntegerValueField(.eventSourceUserData, value: kVietGoEventMarker)
         if let proxy {
             event.tapPostEvent(proxy)
         } else {
             event.post(tap: .cgSessionEventTap)
+        }
+    }
+
+    private func postShiftLeftArrow(source: CGEventSource, proxy: CGEventTapProxy?) {
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: 123, keyDown: true) {
+            postSyntheticEvent(down, additionalFlags: .maskShift, proxy: proxy)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: 123, keyDown: false) {
+            postSyntheticEvent(up, additionalFlags: .maskShift, proxy: proxy)
         }
     }
 
