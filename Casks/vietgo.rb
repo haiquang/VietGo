@@ -1,6 +1,6 @@
 cask "vietgo" do
-  version "1.0.9"
-  sha256 "5add3df923ee917f49fe94c7bc80324d0e9fa75e561ae564414441f45d6aa66e"
+  version "1.0.10"
+  sha256 "ec9c1c44d2eb4a5b6d2b064264e0d1e3c3d042eb467d691362ff325c4b442590"
 
   url "https://github.com/haiquang/VietGo/releases/download/v#{version}/VietGo-v#{version}-macos-arm64.dmg"
   name "VietGo"
