@@ -39,6 +39,7 @@ public final class EventTapManager: ObservableObject {
     private var cachedFocusedBundleID: String = ""
     private var cachedIsCanvasNonTextInDesignApp: Bool = false
     private var cachedIsSecureTextField: Bool = false
+    private var cachedIsWebTerminal: Bool = false
     private var isIncompatibleInputSource: Bool = false
     private var currentInputSourceID: String = ""
     private var observers: [NSObjectProtocol] = []
@@ -96,7 +97,7 @@ public final class EventTapManager: ObservableObject {
     ]
     public var debugOverrideTargetBundleID: String?
 
-    private let browserBundleIDs: Set<String> = [
+    private nonisolated static let browserBundleIDs: Set<String> = [
         "com.google.Chrome",
         "com.google.Chrome.canary",
         "org.chromium.Chromium",
@@ -229,6 +230,7 @@ public final class EventTapManager: ObservableObject {
                 if didSwitchApp {
                     strongSelf.cachedIsCanvasNonTextInDesignApp = false
                     strongSelf.cachedIsSecureTextField = false
+                    strongSelf.cachedIsWebTerminal = false
                     strongSelf.engine.reset(clearHistory: true)
                 }
                 strongSelf.refreshSecureInputStatus()
@@ -623,6 +625,80 @@ public final class EventTapManager: ObservableObject {
         return false
     }
 
+    private nonisolated static func isWebTerminalElement(_ uiElement: AXUIElement, role: String) -> Bool {
+        if role == "AXCanvas" {
+            return true
+        }
+
+        func hasTerminalClass(_ element: AXUIElement, includeContainers: Bool) -> Bool {
+            var clsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, "AXDOMClassList" as CFString, &clsRef) == .success,
+                  let classes = clsRef as? [String] else {
+                return false
+            }
+            for rawClass in classes {
+                let c = rawClass.lowercased()
+                if c == "xterm-helper-textarea" ||
+                    c.hasPrefix("xterm-") ||
+                    c == "xterm" ||
+                    c.contains("hterm") ||
+                    c.contains("novnc") ||
+                    c.contains("guacamole") ||
+                    c.contains("terminal-input") ||
+                    c.contains("term-input") {
+                    return true
+                }
+                if includeContainers && (c == "xterm-helpers" || c == "xterm-screen") {
+                    return true
+                }
+            }
+            return false
+        }
+
+        if hasTerminalClass(uiElement, includeContainers: false) {
+            return true
+        }
+
+        var domIdRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(uiElement, "AXDOMIdentifier" as CFString, &domIdRef) == .success,
+           let domId = (domIdRef as? String)?.lowercased(),
+           !domId.isEmpty {
+            if domId.contains("xterm") ||
+                domId.contains("hterm") ||
+                domId.contains("novnc") ||
+                domId.contains("guacamole") ||
+                domId.contains("terminal-input") {
+                return true
+            }
+        }
+
+        for attr in [kAXDescriptionAttribute, kAXTitleAttribute] {
+            var textRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(uiElement, attr as CFString, &textRef) == .success,
+               let value = (textRef as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !value.isEmpty {
+                if value == "terminal input" || value.contains("xterm") {
+                    return true
+                }
+            }
+        }
+
+        if role == "AXTextField" || role == "AXTextArea" || role.isEmpty {
+            var parentRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(uiElement, kAXParentAttribute as CFString, &parentRef) == .success,
+               let parentRef {
+                // swiftlint:disable:next force_cast
+                let parent = parentRef as! AXUIElement
+                AXUIElementSetMessagingTimeout(parent, 0.02)
+                if hasTerminalClass(parent, includeContainers: true) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
     private func refreshFocusedBundleAsync() {
         guard isAccessibilityGranted, AXIsProcessTrusted() else {
             refreshSecureInputStatus()
@@ -632,6 +708,7 @@ public final class EventTapManager: ObservableObject {
         let generation = focusGeneration
         let element = systemWideElement
         let designApps = designCanvasBundleIDs
+        let fallbackBundle = frontmostBundleID
         axQueryQueue.async { [weak self] in
             var focusedAppRef: CFTypeRef?
             let err = AXUIElementCopyAttributeValue(
@@ -648,9 +725,11 @@ public final class EventTapManager: ObservableObject {
                     resolvedBundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
                 }
             }
+            let effectiveBundle = (resolvedBundle?.isEmpty == false) ? resolvedBundle! : fallbackBundle
 
             var isCanvasNonText = false
             var isSecureTextField = false
+            var isWebTerminal = false
             var focusedUIRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &focusedUIRef) == .success,
                let focusedUIRef {
@@ -672,6 +751,10 @@ public final class EventTapManager: ObservableObject {
                     }
                 }
 
+                if Self.isBrowserBundleStatic(effectiveBundle) {
+                    isWebTerminal = Self.isWebTerminalElement(uiElement, role: role)
+                }
+
                 if let bundle = resolvedBundle, designApps.contains(bundle) {
                     let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea"]
                     isCanvasNonText = !role.isEmpty && !editableRoles.contains(role)
@@ -690,6 +773,7 @@ public final class EventTapManager: ObservableObject {
                 }
                 self.cachedIsCanvasNonTextInDesignApp = isCanvasNonText
                 self.cachedIsSecureTextField = isSecureTextField
+                self.cachedIsWebTerminal = isWebTerminal
                 self.refreshSecureInputStatus()
             }
         }
@@ -750,6 +834,7 @@ public final class EventTapManager: ObservableObject {
                 }
                 strongSelf.cachedIsSecureTextField = false
                 strongSelf.engine.reset(clearHistory: true)
+                strongSelf.refreshFocusedBundleAsync()
                 strongSelf.scheduleFocusRefreshPair()
             }
         }
@@ -764,6 +849,7 @@ public final class EventTapManager: ObservableObject {
 
     public func resetEngine() {
         engine.reset(clearHistory: true)
+        cachedIsWebTerminal = false
         lastNonBackspaceKeyAt = 0
         lastReplacementAt = 0
         scheduleFocusRefreshPair()
@@ -1042,6 +1128,7 @@ public final class EventTapManager: ObservableObject {
         if isCommandNavigationShortcut || isAltSpaceLauncher || isControlTabSwitch {
             cachedIsCanvasNonTextInDesignApp = false
             cachedIsSecureTextField = false
+            cachedIsWebTerminal = false
             scheduleFocusRefreshPair()
         }
 
@@ -1090,7 +1177,7 @@ public final class EventTapManager: ObservableObject {
             let targetBundle = activeTargetBundleID
             if lastReplacementAt > 0 {
                 let expectsInlineAutocomplete = alwaysAutocompleteBundleIDs.contains(targetBundle) ||
-                    isBrowserBundle(targetBundle)
+                    (isBrowserBundle(targetBundle) && !cachedIsWebTerminal)
                 let minGap: CFAbsoluteTime = expectsInlineAutocomplete ? 0.038 : 0.026
                 let elapsed = CFAbsoluteTimeGetCurrent() - lastReplacementAt
                 if elapsed >= 0 && elapsed < minGap {
@@ -1224,7 +1311,8 @@ public final class EventTapManager: ObservableObject {
     private func syncActiveSelectionBeforeBackspaceIfNeeded(targetBundle: String) -> Bool {
         guard isAccessibilityGranted,
               !engine.currentWord.isEmpty,
-              !isTerminalOrPTYApp(targetBundle) else {
+              !isTerminalOrPTYApp(targetBundle),
+              !cachedIsWebTerminal else {
             return false
         }
         // Avoid synchronous AX round-trips against our own process while inside an HID tap callback
@@ -1320,7 +1408,7 @@ public final class EventTapManager: ObservableObject {
         return NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
     }
 
-    private func isBrowserBundle(_ bundleID: String) -> Bool {
+    private nonisolated static func isBrowserBundleStatic(_ bundleID: String) -> Bool {
         if browserBundleIDs.contains(bundleID) {
             return true
         }
@@ -1334,6 +1422,10 @@ public final class EventTapManager: ObservableObject {
             bundleID.hasPrefix("com.vivaldi.") ||
             bundleID.hasPrefix("org.mozilla.") ||
             bundleID.hasPrefix("com.coccoc.")
+    }
+
+    private func isBrowserBundle(_ bundleID: String) -> Bool {
+        Self.isBrowserBundleStatic(bundleID)
     }
 
     private func isTerminalOrPTYApp(_ bundleID: String) -> Bool {
@@ -1366,13 +1458,14 @@ public final class EventTapManager: ObservableObject {
 
         let targetBundle = activeTargetBundleID
         let isBrowser = isBrowserBundle(targetBundle)
+        let isWebTerminal = isBrowser && cachedIsWebTerminal
         let isSafari = (targetBundle == "com.apple.Safari" || targetBundle == "com.apple.SafariTechnologyPreview")
         let isMicrosoftOffice = microsoftOfficeBundleIDs.contains(targetBundle)
         let decomposeAcuteY = requiresDecomposedAcuteY(targetBundle)
         let applyAutocompleteFix = useAutocompleteFix &&
             backspaceCount > 0 &&
-            (alwaysAutocompleteBundleIDs.contains(targetBundle) || isBrowser)
-        let applyTerminalPacing = isTerminalOrPTYApp(targetBundle)
+            (alwaysAutocompleteBundleIDs.contains(targetBundle) || (isBrowser && !isWebTerminal))
+        let applyTerminalPacing = isTerminalOrPTYApp(targetBundle) || isWebTerminal
         let sendCharByChar = isSafari && !applyAutocompleteFix
 
         let backspaceStepDelay: UInt32 = (applyTerminalPacing || isMicrosoftOffice)

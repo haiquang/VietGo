@@ -235,6 +235,19 @@ HTML_PAGE = r"""<!doctype html>
       </div>
       <div id="formatted-editor" contenteditable="true" spellcheck="false"><b>[Bold]</b> <code>inline_code</code> </div>
     </div>
+
+    <div class="card" style="grid-column: 1 / -1;">
+      <div class="card-header">
+        <span class="card-title">9. Web Terminal (xterm.js helper textarea)</span>
+        <span class="badge" id="xterm-badge">buf: 0 chars</span>
+      </div>
+      <div class="xterm-screen">
+        <div class="xterm-helpers">
+          <textarea id="xterm-terminal-input" class="xterm-helper-textarea" aria-label="Terminal input" rows="1" autocomplete="off" spellcheck="false" style="min-height: 36px; resize: none;" placeholder="xterm.js web terminal proxy..."></textarea>
+        </div>
+      </div>
+      <pre id="xterm-screen" style="margin: 8px 0 0; padding: 8px 10px; min-height: 44px; background: #090d14; border: 1px solid var(--border); border-radius: 7px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #4ade80; white-space: pre-wrap;"></pre>
+    </div>
   </div>
 
   <div class="card" id="qa-results-panel">
@@ -502,7 +515,43 @@ HTML_PAGE = r"""<!doctype html>
       formBadge.textContent = "tab: ready";
       formattedEditor.innerHTML = "<b>[Bold]</b> <code>inline_code</code> ";
       formattedBadge.textContent = "tags: b + code";
+      xtermInput.value = "";
+      window.qaXtermBuffer = "";
+      updateXtermUI();
     };
+
+    const xtermInput = document.getElementById("xterm-terminal-input");
+    const xtermScreen = document.getElementById("xterm-screen");
+    const xtermBadge = document.getElementById("xterm-badge");
+    window.qaXtermBuffer = "";
+    function updateXtermUI() {
+      xtermScreen.textContent = window.qaXtermBuffer;
+      xtermBadge.textContent = "buf: " + Array.from(window.qaXtermBuffer).length + " chars";
+    }
+    xtermInput.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" && e.shiftKey) {
+        e.preventDefault();
+        window.qaXtermBuffer += "[CSI_1;2D]";
+        updateXtermUI();
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        const chars = Array.from(window.qaXtermBuffer);
+        chars.pop();
+        window.qaXtermBuffer = chars.join("");
+        updateXtermUI();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        window.qaXtermBuffer += "\n";
+        updateXtermUI();
+      }
+    });
+    xtermInput.addEventListener("input", () => {
+      if (xtermInput.value.length > 0) {
+        window.qaXtermBuffer += xtermInput.value;
+        xtermInput.value = "";
+        updateXtermUI();
+      }
+    });
 
     window.addEventListener("DOMContentLoaded", loadResults);
   </script>

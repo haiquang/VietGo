@@ -356,7 +356,8 @@ private func postHardwareSequence(_ input: String, speed: SpeedProfile, targetPI
     var prevHand: KeyHand?
     var step = 0
 
-    for ch in input {
+    let chars = Array(input)
+    for (idx, ch) in chars.enumerated() {
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
             throw NSError(domain: "QA", code: 2, userInfo: [NSLocalizedDescriptionKey: "Lost frontmost focus"])
         }
@@ -384,19 +385,29 @@ private func postHardwareSequence(_ input: String, speed: SpeedProfile, targetPI
             kd.setIntegerValueField(.eventSourceUserData, value: testEventMarker)
             kd.post(tap: .cghidEventTap)
         }
-        // Synthetic key-repeat events (`isAutorepeat = true`) represent a held key; posting keyUp
-        // 1ms later while keyDown crosses an out-of-process HID tap lets WindowServer drop keyDown.
-        usleep(spec.isAutorepeat ? 10_000 : 1000)
-        if let ku = CGEvent(keyboardEventSource: privateSource, virtualKey: spec.keyCode, keyDown: false) {
-            ku.flags.subtract(clearMask)
-            ku.flags.formUnion(spec.flags)
-            ku.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
-            if let u = spec.unicode {
-                var arr: [UniChar] = [u]
-                ku.keyboardSetUnicodeString(stringLength: 1, unicodeString: &arr)
+        let nextIsSameRepeat: Bool = {
+            guard spec.isAutorepeat,
+                  idx + 1 < chars.count,
+                  let nextSpec = qwertySpec(for: chars[idx + 1]) else {
+                return false
             }
-            ku.setIntegerValueField(.eventSourceUserData, value: testEventMarker)
-            ku.post(tap: .cghidEventTap)
+            return nextSpec.isAutorepeat && nextSpec.keyCode == spec.keyCode
+        }()
+        if !nextIsSameRepeat {
+            // Keep final release of an autorepeat burst past EventTapManager's 38ms post-replacement
+            // minGap so WindowServer never drops an in-flight isAutorepeat=1 keyDown behind keyUp.
+            usleep(spec.isAutorepeat ? 42_000 : 1000)
+            if let ku = CGEvent(keyboardEventSource: privateSource, virtualKey: spec.keyCode, keyDown: false) {
+                ku.flags.subtract(clearMask)
+                ku.flags.formUnion(spec.flags)
+                ku.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+                if let u = spec.unicode {
+                    var arr: [UniChar] = [u]
+                    ku.keyboardSetUnicodeString(stringLength: 1, unicodeString: &arr)
+                }
+                ku.setIntegerValueField(.eventSourceUserData, value: testEventMarker)
+                ku.post(tap: .cghidEventTap)
+            }
         }
         if spec.postSettleMs > 0 {
             usleep(UInt32(spec.postSettleMs * 1000))
@@ -1154,6 +1165,26 @@ enum BrowserHostQAMain {
                 expected: "Â / Ă / ă / ông / còn",
                 isChatSubmit: false,
                 customReadoutJS: "(window.qaOmniboxSubmissions || []).concat([document.getElementById('omnibox-input').value]).join(' / ')",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'omnibox-input'"
+            ),
+            BrowserQACase(
+                name: "R6_08_WebTerminal_XtermHelper_NoShiftLeft_CleanVietnamese",
+                selector: "#xterm-terminal-input",
+                speed: fast140,
+                input: "aa dd ee eeee oon conf\ncmd tieengs vieetj",
+                expected: "â đ ê eee ôn còn\ncmd tiếng việt",
+                isChatSubmit: false,
+                customReadoutJS: "window.qaXtermBuffer || ''",
+                domAssertionJS: "document.activeElement && document.activeElement.id === 'xterm-terminal-input'"
+            ),
+            BrowserQACase(
+                name: "R6_09_WebTerminal_CmdL_Omnibox_RestoresShiftLeft",
+                selector: "#xterm-terminal-input",
+                speed: fast140,
+                input: "aa dd\u{E00B}aa\nconf",
+                expected: "â đ | â / còn",
+                isChatSubmit: false,
+                customReadoutJS: "(window.qaXtermBuffer || '') + ' | ' + (window.qaOmniboxSubmissions || []).concat([document.getElementById('omnibox-input').value]).join(' / ')",
                 domAssertionJS: "document.activeElement && document.activeElement.id === 'omnibox-input'"
             )
             // APPEND NEW ROUND CASES (`R6_XX_...`) BELOW THIS LINE
