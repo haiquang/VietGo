@@ -2,6 +2,12 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.10] - 2026-12-14
+
+### Cải tiến & Sửa lỗi
+- **Đã sửa lỗi nhân đôi chữ và sai dấu khi gõ tiếng Việt trên cửa sổ dòng lệnh (web terminal) trong trình duyệt:** Khắc phục tình trạng gõ các từ có dấu mũ, chữ `đ` hoặc thoát dấu (như `â`, `đ`, `ê`, `ôn`, `còn`) trên giao diện dòng lệnh web (SSH/terminal tích hợp trên trình duyệt Chrome, Safari, Arc...) bị lặp ký tự thành `aâ`, `dđ`, `eê` hoặc làm lệch con trỏ trong trình soạn thảo dòng lệnh.
+- **Tối ưu nhịp gõ ổn định hơn cho dòng lệnh web và giữ nguyên bỏ dấu mượt trên thanh địa chỉ:** Tự động điều chỉnh nhịp xóa và chèn chữ phù hợp khi bạn làm việc trong khung dòng lệnh trên trình duyệt, đồng thời vẫn giữ nguyên khả năng bỏ dấu gọn khi chuyển sang thanh địa chỉ (`⌘L`) hoặc các tab thông thường.
+
 ## [1.0.9] - 2026-12-05
 
 ### Cải tiến & Sửa lỗi
