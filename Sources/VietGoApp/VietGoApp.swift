@@ -68,14 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             isBlockedBySecureInput: blockedBySecureInput
         )
         button.imagePosition = .imageOnly
+        button.toolTip = nil
+        let statusDescription: String
         if blockedBySecureInput {
             let holder = tapManager.secureInputHolderName ?? "Ứng dụng khác"
-            button.toolTip = "VietGo — Secure Input đang khóa phím từ \(holder)"
+            statusDescription = "VietGo — Secure Input đang khóa phím từ \(holder)"
         } else {
-            button.toolTip = settings.isEnabled
+            statusDescription = settings.isEnabled
                 ? "VietGo — Tiếng Việt (\(settings.inputMethod.displayName))"
                 : "VietGo — Tiếng Anh"
         }
+        button.setAccessibilityLabel(statusDescription)
     }
 
     private func makeStatusBarIcon(isVietnamese: Bool, isBlockedBySecureInput: Bool) -> NSImage {
