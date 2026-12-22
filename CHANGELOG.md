@@ -2,6 +2,12 @@
 
 Tóm tắt các tính năng mới và cải tiến qua từng phiên bản **VietGo** dành cho người dùng macOS.
 
+## [1.0.11] - 2026-12-22
+
+### Cải tiến & Sửa lỗi
+- **Đã sửa lỗi treo khung chú thích nổi theo con trỏ chuột khi chuyển Việt / Anh:** Khắc phục tình trạng thỉnh thoảng khi bấm phím tắt đổi giữa tiếng Việt và tiếng Anh, nhãn nhỏ `VietGo — Tiếng Anh` hoặc `VietGo — Tiếng Việt` xuất hiện ngay tại vị trí con trỏ chuột giữa màn hình và dính cố định trên mọi cửa sổ mà không tự tắt.
+- **Giữ đầy đủ thông tin trạng thái gọn gàng trên thanh menu:** Biểu tượng `V` / `E` trên thanh menu vẫn phản ánh tức thì chế độ gõ hiện tại, hỗ trợ đọc trạng thái cho công cụ trợ năng của macOS và hiển thị chi tiết khi bấm mở menu.
+
 ## [1.0.10] - 2026-12-14
 
 ### Cải tiến & Sửa lỗi
